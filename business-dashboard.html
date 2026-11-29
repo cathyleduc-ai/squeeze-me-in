@@ -80,6 +80,8 @@ button:disabled { opacity: .6; }
 .notice-warning { background:#FFF4D6; color:#92400E; border-color:#D69E00; }
 .notice-info { background:#DDF7F5; color:#006B73; border-color:#00B3B8; }
 #subscriptionCard.notice { padding:25px; font-weight:normal; }
+.subscription-link { display:block; text-align:center; background:#007e85; color:white; text-decoration:none; border-radius:9px; padding:14px 20px; font-weight:bold; margin-top:16px; }
+.subscription-link:focus-visible { outline:3px solid #1f2937; outline-offset:3px; }
 </style>
 </head>
 <body>
@@ -193,6 +195,8 @@ button:disabled { opacity: .6; }
   <p id="subscriptionDate"></p>
   <progress id="trialProgress" class="hidden" max="100" value="0" style="width:100%;accent-color:#00B3B8;"></progress>
   <p id="subscriptionOffer" class="hidden">$20 CAD/month or $220 CAD/year. No automatic charges. Payment options coming soon.</p>
+  <a id="subscriptionLink" class="subscription-link" href="/subscription.html">Manage Subscription</a>
+  <p style="font-size:14px;text-align:center;margin-bottom:0;">View plans, pricing and renewal options</p>
 </section>
 <div id="appointmentsView" class="card">
       <h2>Appointment Openings</h2>
@@ -347,6 +351,8 @@ async function loadSubscription(businessId) {
   const date = document.getElementById("subscriptionDate");
   const progress = document.getElementById("trialProgress");
   const offer = document.getElementById("subscriptionOffer");
+  const link = document.getElementById("subscriptionLink");
+  link.textContent = "Manage Subscription";
   const card = document.getElementById("subscriptionCard");
   card.classList.remove("notice","notice-error","notice-warning");
   title.textContent = "Checking subscription...";
@@ -368,6 +374,7 @@ async function loadSubscription(businessId) {
     if(v.data !== true) {
       card.classList.add("notice","notice-error");
       title.textContent = "Your subscription is not active";
+      link.textContent = "Reactivate Subscription";
       detail.textContent = "Your openings are hidden from customers. Your drafts and business history are retained.";
       offer.classList.remove("hidden");
     } else if(activeTrial && (!paid || trial>=Date.parse(paid.ends_at))) {
@@ -376,13 +383,13 @@ async function loadSubscription(businessId) {
       date.textContent = "Free trial ends: "+format(trial);
       progress.value = Math.max(0,Math.min(100,100*(trial-now)/(trial-start)));
       progress.classList.remove("hidden");
-      if(days(trial)<=10) { offer.classList.remove("hidden"); card.classList.add("notice","notice-warning"); }
+      if(days(trial)<=10) { link.textContent = "Choose Your Plan"; offer.classList.remove("hidden"); card.classList.add("notice","notice-warning"); }
     } else if(paid) {
       const end = Date.parse(paid.ends_at);
       title.textContent = (paid.plan_type === "annual" ? "Annual" : "Monthly")+" subscription active";
       detail.textContent = days(end)+" days remaining";
       date.textContent = "Current paid period ends: "+format(end);
-      if(days(end)<=(paid.plan_type === "annual" ? 30 : 7)) { offer.classList.remove("hidden"); card.classList.add("notice","notice-warning"); }
+      if(days(end)<=(paid.plan_type === "annual" ? 30 : 7)) { link.textContent = "Renew Subscription"; offer.classList.remove("hidden"); card.classList.add("notice","notice-warning"); }
     } else {
       title.textContent = "Your account is eligible";
       detail.textContent = "Subscription dates could not be displayed. Please refresh.";
