@@ -30,13 +30,22 @@ async function loadAccount(){
  const now=Date.now(),trial=Date.parse(e.data.trial_ends_at),activeTrial=Date.parse(e.data.approved_at)<=now&&trial>now;
  const paid=(p.data||[]).filter(x=>Date.parse(x.starts_at)<=now&&Date.parse(x.ends_at)>now).sort((a,b)=>Date.parse(b.ends_at)-Date.parse(a.ends_at))[0];
  const fmt=t=>new Date(t).toLocaleDateString('en-CA',{dateStyle:'long'});
- let status=r.data!==true?'Your subscription is not active.':activeTrial&&(!paid||trial>=Date.parse(paid.ends_at))?'Your free trial is active until '+fmt(trial)+'.':paid?(paid.plan_type==='annual'?'Annual':'Monthly')+' subscription active until '+fmt(paid.ends_at)+'.':'Your account is eligible. Subscription dates unavailable.';
- if(posted.error||filled.error||posted.count===null||filled.count===null)status+=' Business activity unavailable. Please refresh.';
  const days=end=>Math.ceil((end-now)/86400000);
- let kind='';
- if(r.data!==true)kind='expired';
- else if(activeTrial&&(!paid||trial>=Date.parse(paid.ends_at)))kind=days(trial)>10?'active':'';
- else if(paid)kind=days(Date.parse(paid.ends_at))>(paid.plan_type==='annual'?30:7)?'active':'';
+ let status,kind='';
+ if(r.data!==true){
+   kind='expired';
+   status=Number.isFinite(trial)&&trial<=now&&!paid&&!(p.data||[]).some(x=>Date.parse(x.starts_at)<=now)?'Your free trial has expired.':'Your subscription is not active.';
+   status+=' Your appointment openings are no longer visible to customers. Choose a plan when payment options become available to reactivate your access.';
+ }else if(activeTrial&&(!paid||trial>=Date.parse(paid.ends_at))){
+   const remaining=days(trial);
+   kind=remaining>10?'active':'';
+   status=remaining>10?'Your free trial is active! Enjoy unlimited appointment listings until '+fmt(trial)+'.':`Your free trial ends in ${remaining} ${remaining===1?'day':'days'} (${fmt(trial)})! Keep filling gaps, gaining clients and growing your business. Choose a monthly or annual plan when payment options become available.`;
+ }else if(paid){
+   const annual=paid.plan_type==='annual',plan=annual?'Annual':'Monthly',end=Date.parse(paid.ends_at),remaining=days(end);
+   kind=remaining>(annual?30:7)?'active':'';
+   status=kind==='active'?`${plan} subscription active! Enjoy unlimited appointment listings until ${fmt(end)}.`:`Your ${plan.toLowerCase()} subscription ends in ${remaining} ${remaining===1?'day':'days'} (${fmt(end)})! Choose a renewal plan when payment options become available to keep listing appointments.`;
+ }else{status='Your account is eligible. Subscription dates unavailable. Please visit your business dashboard.';}
+ if(posted.error||filled.error||posted.count===null||filled.count===null)status+=' Business activity unavailable. Please refresh.';
  show(status,kind);
  }catch(error){show('Unable to load account information. Please refresh or visit your business dashboard.');}
 }
