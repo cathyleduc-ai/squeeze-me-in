@@ -214,13 +214,15 @@ min-width: 0;
     .opening-actions .booking-action { background:#B84F00; color:white; }
     .opening-actions .website-action { border-color:#007F85; color:#007F85; }
     .opening-actions .directions-action { border-color:#B84F00; color:#B84F00; }
-    .date-field { display:flex; align-items:center; gap:6px; min-width:0; }
-    .date-control { position:relative; flex:1; min-width:0; }
-    .date-control input { display:block; min-height:50px; max-width:100%; }
+    .date-field { display:flex; align-items:center; gap:6px; min-width:0; width:100%; }
+    .date-control { position:relative; flex:1 1 0%; min-width:0; overflow:hidden; border:1px solid #cbd5e1; border-radius:10px; background:white; }
+    .search-box .date-control input { display:block; appearance:none; -webkit-appearance:none; width:100%; min-width:0; max-width:100%; min-height:50px; border:0; padding:12px 34px 12px 10px; background:transparent; }
+    #date::-webkit-date-and-time-value { text-align:left; min-width:0; }
+    .date-icon { position:absolute; right:10px; top:50%; transform:translateY(-50%); pointer-events:none; color:#007F85; }
     #dateHint { position:absolute; left:12px; top:50%; transform:translateY(-50%); background:white; color:#596579; pointer-events:none; font-size:16px; }
     #date:has(+ #dateHint:not([hidden])) { color:transparent; }
-    #date::-webkit-calendar-picker-indicator { opacity:1; }
-    #clearDate { width:auto; padding:10px; background:#EAF9F8; color:#007F85; font-size:14px; }
+    #date::-webkit-calendar-picker-indicator { opacity:0; position:absolute; inset:0; width:100%; height:100%; margin:0; padding:0; cursor:pointer; }
+    #clearDate { flex:0 0 auto; width:auto; padding:10px; background:#EAF9F8; color:#007F85; font-size:14px; }
     #clearDate[hidden], #dateHint[hidden] { display:none; }
   </style>
 </head>
@@ -271,6 +273,7 @@ min-width: 0;
           <div class="date-control">
             <input id="date" type="date" aria-label="Appointment date (optional)">
             <span id="dateHint" aria-hidden="true">Any date (optional)</span>
+            <svg class="date-icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4M17 3v4M3 10h18"/></svg>
           </div>
           <button id="clearDate" type="button" hidden>Clear</button>
         </div>
