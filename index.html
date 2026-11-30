@@ -214,6 +214,14 @@ min-width: 0;
     .opening-actions .booking-action { background:#B84F00; color:white; }
     .opening-actions .website-action { border-color:#007F85; color:#007F85; }
     .opening-actions .directions-action { border-color:#B84F00; color:#B84F00; }
+    .date-field { display:flex; align-items:center; gap:6px; min-width:0; }
+    .date-control { position:relative; flex:1; min-width:0; }
+    .date-control input { display:block; min-height:50px; max-width:100%; }
+    #dateHint { position:absolute; left:12px; top:50%; transform:translateY(-50%); background:white; color:#596579; pointer-events:none; font-size:16px; }
+    #date:has(+ #dateHint:not([hidden])) { color:transparent; }
+    #date::-webkit-calendar-picker-indicator { opacity:1; }
+    #clearDate { width:auto; padding:10px; background:#EAF9F8; color:#007F85; font-size:14px; }
+    #clearDate[hidden], #dateHint[hidden] { display:none; }
   </style>
 </head>
 <body>
@@ -259,10 +267,15 @@ min-width: 0;
 </select>
 
 
-        <input id="date" type="date"
-       aria-label="Appointment date"
-       style="display:block; width:100%; max-width:100%; min-width:0; box-sizing:border-box;">
+        <div class="date-field">
+          <div class="date-control">
+            <input id="date" type="date" aria-label="Appointment date (optional)">
+            <span id="dateHint" aria-hidden="true">Any date (optional)</span>
+          </div>
+          <button id="clearDate" type="button" hidden>Clear</button>
+        </div>
 
+        <input id="businessSearch" type="search" maxlength="120" placeholder="Business or salon name (optional)" aria-label="Business or salon name (optional)">
         <button type="submit">Find an Opening →</button>
       </form>
     </section>
@@ -353,7 +366,19 @@ const SUPABASE_KEY = "sb_publishable_brnqWUHE-F7TUx-6OcLgzw_Mk-aFOFy";
     ).toISOString().split("T")[0];
 
     dateInput.min = localDate;
-    dateInput.value = localDate;
+    dateInput.value = "";
+    const dateHint = document.getElementById("dateHint");
+    const clearDate = document.getElementById("clearDate");
+    function updateDateDisplay() {
+      dateHint.hidden = Boolean(dateInput.value);
+      clearDate.hidden = !dateInput.value;
+    }
+    dateInput.addEventListener("change", updateDateDisplay);
+    clearDate.addEventListener("click", () => {
+      dateInput.value = "";
+      updateDateDisplay();
+    });
+    updateDateDisplay();
 
     
 const demoAppointments = [
@@ -455,9 +480,15 @@ document.getElementById("searchForm")
   behavior: "smooth",
   block: "start"
 });
-if (window.openingsReady) await window.openingsReady;
+try { await loadRealOpenings(); } catch (error) {
+  document.getElementById("results").textContent = "Unable to load openings. Please try again.";
+  return;
+}
     const category = document.getElementById("category").value;
     const selectedDate = document.getElementById("date").value;
+    const normalizeName = value => String(value || "").trim().toLowerCase().replace(/\s+/g, " ");
+    const businessQuery = normalizeName(document.getElementById("businessSearch").value);
+    const matchesBusiness = item => !businessQuery || [item.business, item.host_business_name].some(name => normalizeName(name).includes(businessQuery));
 const searchLocation = document.getElementById("location").value.trim();
 const searchRadius = document.getElementById("radius").value === "any" ? Infinity : Number(document.getElementById("radius").value);
     let customerCoordinates = null;
@@ -516,7 +547,7 @@ const matchesDistance = searchRadius === Infinity || !customerCoordinates ||
 ));
 
      
-     return matchesCategory && matchesDate && matchesDistance;
+     return matchesCategory && matchesDate && matchesDistance && matchesBusiness(item);
     });
 
 if (matches.length === 0 && selectedDate) {
@@ -572,12 +603,13 @@ const distanceMatches =
         String(end.getDate()).padStart(2, "0")
       ].join("-") &&
       categoryMatches &&
-      distanceMatches;
+      distanceMatches && matchesBusiness(item);
   }).sort((a, b) =>
     new Date(a.appointment_at) - new Date(b.appointment_at)
   );
 }
 
+    matches.sort((a, b) => new Date(a.appointment_at) - new Date(b.appointment_at));
     const results = document.getElementById("results");
     results.replaceChildren();
 
@@ -605,7 +637,7 @@ const distanceMatches =
     if (matches.length === 0) {
       const message = document.createElement("p");
       message.textContent =
-        "No appointments match your search. Try another category or date.";
+        "No appointments match your search. Try another category, business name or date.";
       results.appendChild(message);
     }
 
@@ -643,7 +675,14 @@ address.textContent = [
 ].filter(Boolean).join(", ");
       const note = document.createElement("em");
       note.textContent = "Contact the business to book this opening";
-      card.append(name, details, address, note);
+      card.append(name);
+      if (item.host_business_name?.trim()) {
+        const host = document.createElement("p");
+        host.style.cssText = "color:#596579;margin:4px 0 12px;";
+        host.textContent = "Located inside " + item.host_business_name;
+        card.appendChild(host);
+      }
+      card.append(details, address, note);
       const actionLinks = document.createElement("div");
       actionLinks.className = "opening-actions";
 
@@ -719,32 +758,32 @@ if (matches.length > 10) {
 <script>
   const supabaseClient = window.supabase.createClient(
     "https://zhgieqcdirxywwbyprlo.supabase.co",
-    "sb_publishable_brnqWUHE-F7TUx-6OcLgzw_Mk-aFOFy"
+    "sb_publishable_brnqWUHE-F7TUx-6OcLgzw_Mk-aFOFy",
+    { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false } }
   );
 
   async function loadRealOpenings() {
   const { data, error } = await supabaseClient
     .from("appointment_openings")
-    .select("id, business_id, service_name, appointment_at, expires_at, status, booking_url, phone")
+    .select("id, business_id, service_name, category, appointment_at, expires_at, status, booking_url, phone")
     .eq("status", "available")
     .gt("appointment_at", new Date().toISOString())
 .gt("expires_at", new Date().toISOString());
 
   if (error) {
     console.error("Error loading openings:", error);
-    alert("Supabase error: " + error.message);
-    return;
+    throw error;
   }
 
     
 const { data: directory, error: directoryError } =
   await supabaseClient
     .from("business_directory")
-    .select("business_id, business_name, category, street_address, city, postal_code, phone, booking_url, website_url, latitude, longitude");
+    .select("business_id, business_name, host_business_name, category, street_address, city, postal_code, phone, booking_url, website_url, latitude, longitude");
 
 if (directoryError) {
   console.error("Error loading business directory:", directoryError);
-  return;
+  throw directoryError;
 }
   console.log("Real appointment openings:", data);
     window.realAppointments = (data || [])
@@ -761,7 +800,8 @@ if (directoryError) {
     return {
       ...item,
       business: business.business_name,
-      category: business.category,
+      host_business_name: business.host_business_name,
+      category: item.category || business.category,
       location: business.city,
       street_address: business.street_address,
       postal_code: business.postal_code,
@@ -775,7 +815,7 @@ longitude: business.longitude == null ? null : Number(business.longitude),
   .filter(Boolean);
 }
 
-window.openingsReady = loadRealOpenings();
+window.realAppointments = [];
   
   console.log("Squeeze Me In: Supabase connected");
 </script>
