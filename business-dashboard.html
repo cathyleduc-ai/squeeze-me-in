@@ -718,8 +718,26 @@ document.getElementById("businessEditForm")
 
       if (error) throw error;
 
-      editMessage.textContent = "Business information saved successfully!";
+      editMessage.textContent = "Business information saved. Checking location...";
+      let locationNotice;
+      try {
+        const completeAddress = ["editStreetAddress", "editCity", "editProvince", "editPostalCode"]
+          .every(id => document.getElementById(id).value.trim());
+        if (!completeAddress) {
+          locationNotice = "Business information saved. Complete your address to enable location search.";
+        } else {
+          const { data, error: locationError } = await client.functions.invoke("geocode-business", { body: {} });
+          if (locationError || !Number.isFinite(data?.latitude) || !Number.isFinite(data?.longitude)) {
+            throw locationError || new Error("Coordinates not returned");
+          }
+          locationNotice = "Business information saved successfully! Location updated.";
+        }
+      } catch (locationError) {
+        console.warn("Location update failed", locationError);
+        locationNotice = "Business information saved, but location could not be updated. Please check your address and try saving again.";
+      }
       await loadDashboard();
+      editMessage.textContent = locationNotice;
 
     } catch (error) {
       editMessage.textContent = "Save error: " + error.message;
