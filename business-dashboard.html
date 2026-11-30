@@ -138,6 +138,7 @@ button:disabled { opacity: .6; }
       <p><strong>Business name:</strong>
         <span id="businessName"></span>
       </p>
+      <p><strong>Located inside:</strong> <span id="businessHostName"></span></p>
       <p><strong>City:</strong>
         <span id="businessCity"></span>
       </p>
@@ -162,6 +163,9 @@ button:disabled { opacity: .6; }
   <form id="businessEditForm">
     <label for="editBusinessName">Business name</label>
     <input id="editBusinessName" required maxlength="120">
+    <label for="editHostBusinessName">Located inside another business (optional)</label>
+    <input id="editHostBusinessName" maxlength="120">
+    <p style="font-size:13px;color:#555;">Enter the salon, clinic, spa or other business you operate inside. Leave blank if this does not apply.</p>
 
     <label for="editCity">City</label>
     <input id="editCity" placeholder="e.g. White Rock">
@@ -447,7 +451,7 @@ async function loadDashboard() {
   const { data: profile, error } = await client
     .from("business_profiles")
     .select(
-      "business_name,email,city,street_address,province,postal_code,phone,website_url,booking_url,status,trial_ends_at"
+      "business_name,host_business_name,email,city,street_address,province,postal_code,phone,website_url,booking_url,status,trial_ends_at"
     )
     .eq("owner_id", user.id)
     .maybeSingle();
@@ -464,7 +468,9 @@ async function loadDashboard() {
     return;
   }
 if (profile.status !== "approved") {
-  showLogin("Your business account is pending approval. You will be able to access your dashboard once approved.");
+  showLogin(profile.status === "pending"
+    ? (user.email_confirmed_at ? "Your email is confirmed, but your account is still pending. Please contact support if this continues." : "Please confirm your email address to activate your business account.")
+    : "Your business account is not approved or has been restricted. Please contact support.");
   return;
 }
   loginSection.classList.add("hidden");
@@ -486,12 +492,13 @@ if (profile.status !== "approved") {
 
   document.getElementById("businessName").textContent =
     profile.business_name;
+  document.getElementById("businessHostName").textContent = profile.host_business_name || "Not applicable";
 
   document.getElementById("businessCity").textContent =
     profile.city || "Not added yet";
 document.getElementById("businessStreetAddress").textContent =
   profile.street_address || "Not added yet";
-  document.getElementById("businessProvince").textContent = profile.province || "Not added yet";
+  document.getElementById("businessProvince").textContent = normalizeProvince(profile.province) || "Not added yet";
   document.getElementById("businessPostalCode").textContent = profile.postal_code || "Not added yet";
   document.getElementById("businessPhone").textContent =
   profile.phone
@@ -607,6 +614,13 @@ document.getElementById("loginForm")
 
     await loadDashboard();
   });
+function normalizeProvince(value) {
+  const raw = (value || "").trim();
+  const options = Array.from(document.getElementById("editProvince").options);
+  const match = options.find(o => o.value && (o.value.toUpperCase() === raw.toUpperCase() || o.textContent.trim().toUpperCase() === raw.toUpperCase()));
+  return match ? match.value : raw;
+}
+
 // Fill the business edit form with saved information
 async function fillBusinessEditForm() {
   const { data: { user } } = await client.auth.getUser();
@@ -615,7 +629,7 @@ async function fillBusinessEditForm() {
   const { data: profile, error } = await client
     .from("business_profiles")
     
-.select("business_name,city,street_address,province,postal_code,phone,website_url,booking_url")
+.select("business_name,host_business_name,city,street_address,province,postal_code,phone,website_url,booking_url")
 
     .eq("owner_id", user.id)
     .single();
@@ -624,12 +638,21 @@ async function fillBusinessEditForm() {
 
   document.getElementById("editBusinessName").value =
     profile.business_name || "";
+  document.getElementById("editHostBusinessName").value = profile.host_business_name || "";
   document.getElementById("editCity").value =
     profile.city || "";
   
 document.getElementById("editStreetAddress").value = profile.street_address || "";
 
-  document.getElementById("editProvince").value = profile.province || "";
+  const provinceField = document.getElementById("editProvince");
+  const province = normalizeProvince(profile.province);
+  for (const option of Array.from(provinceField.options)) { if (option.dataset.legacy) option.remove(); }
+  if (province && !Array.from(provinceField.options).some(o => o.value === province)) {
+    const option = new Option(province, province);
+    option.dataset.legacy = "true";
+    provinceField.add(option);
+  }
+  provinceField.value = province;
   document.getElementById("editPostalCode").value = profile.postal_code || "";
   document.getElementById("editPhone").value =
   (profile.phone || "")
@@ -676,6 +699,7 @@ document.getElementById("businessEditForm")
         .update({
           business_name:
             document.getElementById("editBusinessName").value.trim(),
+          host_business_name: document.getElementById("editHostBusinessName").value.trim() || null,
           city:
             document.getElementById("editCity").value.trim() || null,
           street_address:
