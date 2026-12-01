@@ -461,6 +461,32 @@ function showLogin(text) {
   message.textContent = text || "Please sign in.";
 }
 
+// One automatic attempt per account/address per page visit.
+const automaticLocationAttempts = new Set();
+async function verifyInitialLocation(user, profile) {
+  const province = (profile.province || "").trim().toUpperCase();
+  const postal = (profile.postal_code || "").replace(/\s/g, "").toUpperCase();
+  if (!profile.street_address?.trim() || !profile.city?.trim() ||
+      !/^(AB|BC|MB|NB|NL|NS|NT|NU|ON|PE|QC|SK|YT)$/.test(province) ||
+      !/^[ABCEGHJ-NPRSTVXY][0-9][ABCEGHJ-NPRSTV-Z][0-9][ABCEGHJ-NPRSTV-Z][0-9]$/.test(postal)) return;
+  const key = JSON.stringify([user.id, profile.street_address, profile.city, province, postal]);
+  if (automaticLocationAttempts.has(key)) return;
+  const {data: business, error} = await client.from("businesses")
+    .select("latitude,longitude").eq("owner_id", user.id).single();
+  if (error || !business) return;
+  if (Number.isFinite(business.latitude) && Number.isFinite(business.longitude)) return;
+  if (automaticLocationAttempts.has(key)) return;
+  automaticLocationAttempts.add(key);
+  setProfileGate(false, "Please wait while we verify your registered address.", "Checking Business Location");
+  try {
+    const {data, error: locationError} = await client.functions.invoke("geocode-business", {body: {}});
+    if (locationError || !Number.isFinite(data?.latitude) || !Number.isFinite(data?.longitude)) throw new Error("Location unavailable");
+    document.getElementById("editMessage").textContent = "Business location verified successfully!";
+  } catch {
+    document.getElementById("editMessage").textContent = "Location could not be verified. Please check your business address and save your profile to try again.";
+  }
+}
+
 async function loadDashboard() {
   setProfileGate(false,"Please wait.","Checking business profile...");
   const { data: userData, error: userError } =
@@ -537,6 +563,7 @@ document.getElementById("businessStreetAddress").textContent =
     profile.booking_url || "Not added yet";
 
   document.getElementById("trialMessage").textContent = "Checking subscription...";
+  await verifyInitialLocation(user, profile);
 }
 
 document.getElementById("openingForm")
@@ -773,6 +800,12 @@ document.getElementById("businessEditForm")
         console.warn("Location update failed", locationError);
         locationNotice = "Business information saved, but location could not be updated. Please check your address and try saving again.";
       }
+      // Do not immediately repeat a failed manual lookup during dashboard reload.
+      automaticLocationAttempts.add(JSON.stringify([user.id,
+        document.getElementById("editStreetAddress").value.trim(),
+        document.getElementById("editCity").value.trim(),
+        document.getElementById("editProvince").value,
+        document.getElementById("editPostalCode").value.trim().toUpperCase().replace(/\s/g, "") ]));
       await loadDashboard();
       editMessage.textContent = locationNotice;
 
