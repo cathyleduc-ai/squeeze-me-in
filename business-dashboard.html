@@ -352,13 +352,13 @@ function setProfileGate(ready, detail, title) {
   document.getElementById("profileGate").classList.toggle("hidden", ready);
   document.getElementById("openingForm").classList.toggle("hidden", !ready);
   document.getElementById("profileGateTitle").textContent = title || "Complete Your Business Profile";
-  document.getElementById("profileGateDetail").textContent = detail || "Please complete all required business information and verify your location before creating or publishing appointments.";
+  document.getElementById("profileGateDetail").textContent = detail || "Please complete all required business information before creating appointment openings.";
   if (!ready) document.getElementById("editOpeningPanel").classList.add("hidden");
 }
 async function checkProfile(businessId) {
   const {data,error} = await client.rpc("is_business_profile_complete", {check_business_id:businessId});
   if (error) throw new Error("Unable to verify your business profile. Please refresh and try again.");
-  if (data !== true) throw new Error("Please complete your business profile and verify your location first.");
+  if (data !== true) throw new Error("Please complete all required business information before creating appointment openings.");
 }
 async function refreshProfileGate(businessId) {
   try { await checkProfile(businessId); setProfileGate(true); }
