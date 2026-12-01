@@ -224,6 +224,13 @@ min-width: 0;
     #date::-webkit-calendar-picker-indicator { opacity:0; position:absolute; inset:0; width:100%; height:100%; margin:0; padding:0; cursor:pointer; }
     #clearDate { flex:0 0 auto; width:auto; padding:10px; background:#EAF9F8; color:#007F85; font-size:14px; }
     #clearDate[hidden], #dateHint[hidden] { display:none; }
+      .location-field { display:grid; gap:7px; min-width:0; }
+    #useLocation { background:#007F85; padding:11px; }
+    #locationStatus { font-size:13px; text-align:left; color:#475569; }
+    #locationStatus:empty { display:none; }
+    #locationStatus[data-error="true"] { color:#a32121; }
+    button:disabled { opacity:.65; cursor:wait; }
+    .search-note { grid-column:1 / -1; font-size:12px; color:#596579; margin:0; }
   </style>
 </head>
 <body>
@@ -253,10 +260,12 @@ min-width: 0;
           <option>Other Services</option>
         </select>
 
-        <input id="location" type="text"
+        <div class="location-field"><input id="location" type="text"
        placeholder="City or postal code (Canada)"
        aria-label="Canadian city or postal code"
-       autocomplete="off">
+       autocomplete="off" maxlength="100">
+        <button id="useLocation" type="button">◎ Use My Location</button>
+        <span id="locationStatus" role="status" aria-live="polite"></span></div>
 
         
 <select id="radius" aria-label="Distance">
@@ -280,6 +289,7 @@ min-width: 0;
 
         <input id="businessSearch" type="search" maxlength="120" placeholder="Search by business name (optional)" aria-label="Search by business name (optional)">
         <button type="submit">Find an Opening →</button>
+        <p class="search-note">Distances are approximate straight-line distances. Choose Any distance to search across Canada without a location.</p>
       </form>
     </section>
 <div style="text-align:center; padding:22px 16px;">
@@ -351,7 +361,7 @@ min-width: 0;
 
   <footer>
     © <span id="year"></span> Squeeze Me In.
-    Made for local businesses.
+    Made for local businesses.<div style="margin-top:8px;font-size:12px">Location search by <a href="https://www.geoapify.com/">Geoapify</a> · © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a></div>
   </footer>
 
   <script>
@@ -384,47 +394,7 @@ const SUPABASE_KEY = "sb_publishable_brnqWUHE-F7TUx-6OcLgzw_Mk-aFOFy";
     updateDateDisplay();
 
     
-const demoAppointments = [
-  {
-    category: "Hair & Beauty",
-    service: "Haircut",
-    business: "Sample Hair Studio",
-    location: "White Rock",
-    province: "BC",
-country: "CA",
-    latitude: 49.0253,
-longitude: -122.8029,
-    daysFromToday: 0,
-    time: "2:00 PM",
-    emoji: "💇"
-  },
-  {
-    category: "Nails & Spa",
-    service: "Manicure",
-    business: "Sample Nail Studio",
-    location: "South Surrey",
-    province: "BC",
-country: "CA",
-    latitude: 49.0480,
-longitude: -122.7950,
-    daysFromToday: 1,
-    time: "11:00 AM",
-    emoji: "💅"
-  },
-  {
-    category: "Health & Wellness",
-    service: "Massage",
-    business: "Sample Wellness Studio",
-    location: "White Rock",
-    province: "BC",
-country: "CA",
-    latitude: 49.0253,
-longitude: -122.8029,
-    daysFromToday: 1,
-    time: "3:30 PM",
-    emoji: "💆"
-  }
-];
+
 function distanceKm(lat1, lon1, lat2, lon2) {
   const toRadians = degrees => degrees * Math.PI / 180;
   const earthRadiusKm = 6371;
@@ -439,208 +409,123 @@ function distanceKm(lat1, lon1, lat2, lon2) {
     Math.sin(longitudeDifference / 2) ** 2;
 
   return earthRadiusKm * 2 *
-    Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+    Math.atan2(Math.sqrt(a), Math.sqrt(Math.max(0, 1 - a)));
 }
-    async function lookupLocation(searchText) {
-  if (!searchText.trim()) {
-    return null;
-  }
-
-  const apiKey = "c034aa1835b342368a050c05b5689089";
-
-  if (!apiKey) {
-    return null;
-  }
-
-  const url = new URL("https://api.geoapify.com/v1/geocode/search");
-  url.searchParams.set("text", searchText + ", Canada");
-  url.searchParams.set("filter", "countrycode:ca");
-  url.searchParams.set("limit", "1");
-  url.searchParams.set("apiKey", apiKey);
-
-  const response = await fetch(url);
-
-  if (!response.ok) {
-    throw new Error("Location lookup failed");
-  }
-
-  const data = await response.json();
-  const place = data.features?.[0]?.properties;
-
-  if (!place) {
-    return null;
-  }
-
-  return {
-    latitude: place.lat,
-    longitude: place.lon
-  };
+const locationInput = document.getElementById("location");
+const locationStatus = document.getElementById("locationStatus");
+const locationButton = document.getElementById("useLocation");
+const searchForm = document.getElementById("searchForm");
+let deviceCoordinates = null;
+let locationGeneration = 0;
+let searching = false;
+function locationMessage(message, error = false) {
+  locationStatus.textContent = message;
+  locationStatus.dataset.error = String(error);
 }
-document.getElementById("searchForm")
-  .addEventListener("submit", async function(event) {
-    event.preventDefault();
-    document.getElementById("openings").scrollIntoView({
-  behavior: "smooth",
-  block: "start"
+locationInput.addEventListener("input", () => {
+  locationGeneration++;
+  deviceCoordinates = null;
+  locationMessage("");
 });
-try { await loadRealOpenings(); } catch (error) {
-  document.getElementById("results").textContent = "Unable to load openings. Please try again.";
-  return;
-}
-    const category = document.getElementById("category").value;
-    const selectedDate = document.getElementById("date").value;
-    const normalizeName = value => String(value || "").trim().toLowerCase().replace(/\s+/g, " ");
-    const businessQuery = normalizeName(document.getElementById("businessSearch").value);
-    const matchesBusiness = item => !businessQuery || [item.business, item.host_business_name].some(name => normalizeName(name).includes(businessQuery));
-const searchLocation = document.getElementById("location").value.trim();
-const searchRadius = document.getElementById("radius").value === "any" ? Infinity : Number(document.getElementById("radius").value);
-    let customerCoordinates = null;
-
-if (searchLocation) {
-  try {
-    customerCoordinates = await lookupLocation(searchLocation);
-
-    if (!customerCoordinates) {
-      alert("We couldn't find that location. Please try a Canadian city or postal code.");
-      return;
-    }
-  } catch (error) {
-    console.error("Location lookup error:", error);
-    alert("Location search is temporarily unavailable. Please try again.");
+locationButton.addEventListener("click", () => {
+  if (!navigator.geolocation) {
+    locationMessage("Location is unavailable. Enter a city or postal code instead.", true);
     return;
   }
+  const generation = ++locationGeneration;
+  locationButton.disabled = true;
+  locationMessage("Finding your location…");
+  navigator.geolocation.getCurrentPosition(position => {
+    locationButton.disabled = false;
+    if (generation !== locationGeneration) return;
+    deviceCoordinates = {latitude: position.coords.latitude, longitude: position.coords.longitude};
+    locationInput.value = "";
+    locationMessage("Current location selected. Tap Find an Opening.");
+  }, () => {
+    locationButton.disabled = false;
+    if (generation !== locationGeneration) return;
+    deviceCoordinates = null;
+    locationMessage("Could not access your location. Enter a city or postal code instead.", true);
+  }, {enableHighAccuracy:false, timeout:12000, maximumAge:60000});
+});
+async function lookupLocation(searchText) {
+  const response = await fetch(SUPABASE_URL + "/functions/v1/geocode-location", {
+    method:"POST", headers:{"Content-Type":"application/json", "apikey":SUPABASE_KEY},
+    body:JSON.stringify({location:searchText}), signal:AbortSignal.timeout(20000)
+  });
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error || "Location search temporarily unavailable.");
+  if (data.country !== "CA" || !Number.isFinite(data.latitude) || !Number.isFinite(data.longitude)) {
+    throw new Error("Canadian location not found.");
+  }
+  return data;
 }
-   let matches = (window.realAppointments || []).filter(item => {
-      const appointmentDate = new Date(item.appointment_at);
-
-      const dateString =
-        appointmentDate.getFullYear() + "-" +
-        String(appointmentDate.getMonth() + 1).padStart(2, "0") + "-" +
-        String(appointmentDate.getDate()).padStart(2, "0");
-
-      const matchesCategory = !category || item.category === category;
-const matchesDate = !selectedDate || dateString === selectedDate;
-
-const matchesDistance = searchRadius === Infinity || !customerCoordinates ||
-  (!Number.isFinite(item.latitude) || !Number.isFinite(item.longitude)
-    ? (
-        searchLocation &&
-        (
-          item.location?.trim().toLowerCase() === searchLocation.trim().toLowerCase() ||
-          item.postal_code?.replace(/\s/g, "").toLowerCase() ===
-            searchLocation.replace(/\s/g, "").toLowerCase()
-        )
-      )
-    : (
-  Number.isFinite(item.latitude) &&
-  Number.isFinite(item.longitude) &&
-  distanceKm(
-    customerCoordinates.latitude,
-    customerCoordinates.longitude,
-    item.latitude,
-    item.longitude
-  ) <= searchRadius
-) || (
-  searchLocation &&
-  (
-    item.location?.toLowerCase() === searchLocation.toLowerCase() ||
-    item.postal_code?.replace(/\s/g, "").toLowerCase() ===
-      searchLocation.replace(/\s/g, "").toLowerCase()
-  )
-));
-
-     
-     return matchesCategory && matchesDate && matchesDistance && matchesBusiness(item);
+function appointmentDay(value) {
+  const parts = Object.fromEntries(new Intl.DateTimeFormat("en-CA", {
+    timeZone:"America/Vancouver", year:"numeric", month:"2-digit", day:"2-digit"
+  }).formatToParts(new Date(value)).map(p => [p.type,p.value]));
+  return `${parts.year}-${parts.month}-${parts.day}`;
+}
+searchForm.addEventListener("submit", async function(event) {
+  event.preventDefault();
+  if (searching) return;
+  const results = document.getElementById("results");
+  const submit = searchForm.querySelector('button[type="submit"]');
+  const category = document.getElementById("category").value;
+  const selectedDate = dateInput.value;
+  const normalizeName = value => String(value || "").trim().toLowerCase().replace(/\s+/g," ");
+  const businessQuery = normalizeName(document.getElementById("businessSearch").value);
+  const searchLocation = locationInput.value.trim();
+  const searchRadius = document.getElementById("radius").value === "any" ? Infinity : Number(document.getElementById("radius").value);
+  let customerCoordinates = deviceCoordinates;
+  const showError = message => { results.textContent = message; locationMessage(message,true); };
+  searching = true;
+  submit.disabled = true;
+  results.textContent = "Searching for openings…";
+  document.getElementById("openings").scrollIntoView({behavior:"smooth"});
+  try {
+    if (searchLocation) {
+      try { customerCoordinates = await lookupLocation(searchLocation); }
+      catch(error) { showError(error.message || "Location search unavailable. Please try again."); return; }
+      locationMessage("Searching near " + customerCoordinates.formatted);
+    } else if (!customerCoordinates && searchRadius !== Infinity) {
+      showError("Enter a city or postal code, use your current location, or choose Any distance.");
+      return;
+    } else if (!customerCoordinates) locationMessage("");
+    try { await loadRealOpenings(); }
+    catch { results.textContent = "Unable to load openings. Please try again."; return; }
+    const eligible = (window.realAppointments || []).filter(item => {
+      if (category && item.category !== category) return false;
+      if (businessQuery && ![item.business,item.host_business_name].some(name => normalizeName(name).includes(businessQuery))) return false;
+      item.distance = customerCoordinates && Number.isFinite(item.latitude) && Number.isFinite(item.longitude)
+        ? distanceKm(customerCoordinates.latitude,customerCoordinates.longitude,item.latitude,item.longitude) : null;
+      return searchRadius === Infinity || (item.distance !== null && item.distance <= searchRadius);
     });
-
-if (matches.length === 0 && selectedDate) {
-  const start = new Date(selectedDate + "T00:00:00");
-  const end = new Date(start);
-  end.setDate(end.getDate() + 14);
-
-  matches = (window.realAppointments || []).filter(item => {
-    const appointment = new Date(item.appointment_at);
-
-    const appointmentDay = new Intl.DateTimeFormat("en-CA", {
-      timeZone: "America/Vancouver",
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit"
-    }).formatToParts(appointment);
-
-    const parts = Object.fromEntries(
-      appointmentDay.map(part => [part.type, part.value])
-    );
-    const day = `${parts.year}-${parts.month}-${parts.day}`;
-
-    const categoryMatches = !category || item.category === category;
-
-    
-const distanceMatches =
-  searchRadius === Infinity ||
-  !customerCoordinates ||
-  (
-    Number.isFinite(item.latitude) &&
-    Number.isFinite(item.longitude) &&
-    distanceKm(
-      customerCoordinates.latitude,
-      customerCoordinates.longitude,
-      item.latitude,
-      item.longitude
-    ) <= searchRadius
-  ) ||
-  (
-    searchLocation &&
-    (
-      item.location?.trim().toLowerCase() === searchLocation.toLowerCase() ||
-      item.postal_code?.replace(/\s/g, "").toLowerCase() ===
-        searchLocation.replace(/\s/g, "").toLowerCase()
-    )
-  );
-
-
-    return day > selectedDate &&
-      day <= [
-        end.getFullYear(),
-        String(end.getMonth() + 1).padStart(2, "0"),
-        String(end.getDate()).padStart(2, "0")
-      ].join("-") &&
-      categoryMatches &&
-      distanceMatches && matchesBusiness(item);
-  }).sort((a, b) =>
-    new Date(a.appointment_at) - new Date(b.appointment_at)
-  );
-}
-
+    let matches = eligible.filter(item => !selectedDate || appointmentDay(item.appointment_at) === selectedDate);
+    let fallback = false;
+    if (!matches.length && selectedDate) {
+      const end = new Date(selectedDate + "T00:00:00Z");
+      end.setUTCDate(end.getUTCDate()+14);
+      const endDay = end.toISOString().slice(0,10);
+      matches = eligible.filter(item => {
+        const day = appointmentDay(item.appointment_at);
+        return day > selectedDate && day <= endDay;
+      });
+      fallback = matches.length > 0;
+    }
     matches.sort((a, b) => new Date(a.appointment_at) - new Date(b.appointment_at));
-    const results = document.getElementById("results");
     results.replaceChildren();
 
     const heading = document.createElement("h3");
-    heading.textContent =
-  selectedDate && matches.length > 0 &&
-  !matches.some(item => {
-    const parts = new Intl.DateTimeFormat("en-CA", {
-      timeZone: "America/Vancouver",
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit"
-    }).formatToParts(new Date(item.appointment_at));
-
-    const date = Object.fromEntries(
-      parts.map(part => [part.type, part.value])
-    );
-
-    return `${date.year}-${date.month}-${date.day}` === selectedDate;
-  })
-    ? "No openings on your selected date — here are other options in the next 14 days! 📅"
-    : "Available Appointments 🎉";
+    heading.textContent = fallback
+      ? "No openings on your selected date — here are other options in the next 14 days! 📅"
+      : "Available Appointments 🎉";
     results.appendChild(heading);
 
     if (matches.length === 0) {
       const message = document.createElement("p");
       message.textContent =
-        "No appointments match your search. Try another category, business name or date.";
+        "No appointments match your search. Try a wider radius, another category, business name or date.";
       results.appendChild(message);
     }
 
@@ -660,20 +545,22 @@ function displayOpenings() {
 
       const details = document.createElement("p");
       details.textContent =
-  item.location + " · " +
+  item.location + (item.distance !== null ? " · " + item.distance.toFixed(1) + " km away" : "") + " · " +
   new Date(item.appointment_at).toLocaleString("en-CA", {
     timeZone: "America/Vancouver",
     month: "short",
     day: "numeric",
     year: "numeric",
     hour: "numeric",
-    minute: "2-digit"
+    minute: "2-digit",
+    timeZoneName: "short"
   });
 const address = document.createElement("p");
 
 address.textContent = [
   item.street_address,
   item.location,
+  item.province_state,
   item.postal_code
 ].filter(Boolean).join(", ");
       const note = document.createElement("em");
@@ -715,7 +602,7 @@ address.textContent = [
       const website = safeWebsite(item.website_url);
       if (website) addAction("Visit Website", website, "website-action", true);
       if (item.street_address) {
-        const fullAddress = [item.street_address, item.location, item.postal_code].filter(Boolean).join(", ");
+        const fullAddress = [item.street_address, item.location, item.province_state, item.postal_code, "Canada"].filter(Boolean).join(", ");
         addAction("Get Directions", "https://www.google.com/maps/dir/?api=1&destination=" + encodeURIComponent(fullAddress), "directions-action", true);
       }
       if (actionLinks.children.length) card.appendChild(actionLinks);
@@ -748,6 +635,10 @@ if (matches.length > 10) {
 
     document.getElementById("openings")
       .scrollIntoView({ behavior: "smooth" });
+  } finally {
+    searching = false;
+    submit.disabled = false;
+  }
   });
 
 
@@ -782,13 +673,13 @@ if (matches.length > 10) {
 const { data: directory, error: directoryError } =
   await supabaseClient
     .from("business_directory")
-    .select("business_id, business_name, host_business_name, category, street_address, city, postal_code, phone, booking_url, website_url, latitude, longitude");
+    .select("business_id, business_name, host_business_name, category, street_address, city, province_state, postal_code, phone, booking_url, website_url, latitude, longitude");
 
 if (directoryError) {
   console.error("Error loading business directory:", directoryError);
   throw directoryError;
 }
-  console.log("Real appointment openings:", data);
+
     window.realAppointments = (data || [])
   .map(item => {
     const business = (directory || []).find(
@@ -796,7 +687,7 @@ if (directoryError) {
     );
 
     if (!business) {
-  alert("Appointment has no matching business directory entry. Business ID: " + item.business_id);
+  console.warn("Opening has no matching directory entry");
   return null;
 }
 
@@ -806,6 +697,7 @@ if (directoryError) {
       host_business_name: business.host_business_name,
       category: item.category || business.category,
       location: business.city,
+      province_state: business.province_state,
       street_address: business.street_address,
       postal_code: business.postal_code,
       latitude: business.latitude == null ? null : Number(business.latitude),
