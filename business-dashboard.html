@@ -83,6 +83,9 @@ button:disabled { opacity: .6; }
 .subscription-link { display:block; text-align:center; background:#007e85; color:white; text-decoration:none; border-radius:9px; padding:14px 20px; font-weight:bold; margin-top:16px; }
 .subscription-link.hidden { display:none; }
 .subscription-link:focus-visible { outline:3px solid #1f2937; outline-offset:3px; }
+.support-link { display:inline-block; background:#007e85; color:white; text-decoration:none; border-radius:9px; padding:14px 20px; font-weight:bold; margin-top:16px; text-align:center; }
+.support-link.hidden { display:none; }
+.support-link:focus-visible { outline:3px solid #1f2937; outline-offset:3px; }
 </style>
 </head>
 <body>
@@ -110,6 +113,7 @@ button:disabled { opacity: .6; }
       <button type="submit">Sign In</button>
     </form>
     <p><a href="/reset-password.html">Forgot Password?</a></p>
+    <p><a href="mailto:squeezemein@proton.me?subject=Squeeze%20Me%20In%20-%20Login%20support">Contact Support</a></p>
     <p>
       New business?
       <a href="/business-signup.html">Create an account</a>
@@ -202,6 +206,7 @@ button:disabled { opacity: .6; }
   <p id="subscriptionOffer" class="hidden">$20 CAD/month or $220 CAD/year. No automatic charges. Payment options coming soon.</p>
   <a id="subscriptionLink" class="subscription-link" href="/subscription.html">Manage Subscription</a>
   <p style="font-size:14px;text-align:center;margin-bottom:0;"><span id="subscriptionHint">View plans, pricing and renewal options</span></p>
+   <a id="suspensionSupport" class="support-link hidden" href="mailto:squeezemein@proton.me?subject=Squeeze%20Me%20In%20-%20Account%20review">Contact Support</a>
    <p id="scheduledAccess" class="hidden notice notice-info"></p>
 </section>
 <div id="appointmentsView" class="card">
@@ -314,6 +319,7 @@ button:disabled { opacity: .6; }
 </section>
     </div>
 
+    <p><a class="support-link" href="mailto:squeezemein@proton.me?subject=Squeeze%20Me%20In%20-%20Business%20support">Contact Support</a></p>
     <button id="signOutButton" class="secondary">
       Sign Out
     </button>
@@ -388,6 +394,8 @@ async function loadSubscription(businessId) {
   const link = document.getElementById("subscriptionLink");
   const hint = document.getElementById("subscriptionHint");
   const scheduled = document.getElementById("scheduledAccess");
+  const support = document.getElementById("suspensionSupport");
+  support.classList.add("hidden");
   scheduled.classList.add("hidden"); scheduled.textContent = "";
   link.classList.remove("hidden");
   hint.textContent = "View plans, pricing and renewal options";
@@ -430,6 +438,7 @@ async function loadSubscription(businessId) {
     document.getElementById("accountStatus").textContent = u.data===true ? "Suspended" : "Approved";
     if(u.data===true) {
       card.classList.add("notice","notice-error");
+      support.classList.remove("hidden");
       title.textContent="Business account suspended";
       detail.textContent="Your openings are hidden. You cannot create or edit active openings. Please contact support; payment will not remove a suspension.";
       link.classList.add("hidden"); hint.textContent="";
