@@ -81,6 +81,7 @@ button:disabled { opacity: .6; }
 .notice-info { background:#DDF7F5; color:#006B73; border-color:#00B3B8; }
 #subscriptionCard.notice { padding:25px; font-weight:normal; }
 .subscription-link { display:block; text-align:center; background:#007e85; color:white; text-decoration:none; border-radius:9px; padding:14px 20px; font-weight:bold; margin-top:16px; }
+.subscription-link.hidden { display:none; }
 .subscription-link:focus-visible { outline:3px solid #1f2937; outline-offset:3px; }
 </style>
 </head>
@@ -200,7 +201,8 @@ button:disabled { opacity: .6; }
   <progress id="trialProgress" class="hidden" max="100" value="0" style="width:100%;accent-color:#00B3B8;"></progress>
   <p id="subscriptionOffer" class="hidden">$20 CAD/month or $220 CAD/year. No automatic charges. Payment options coming soon.</p>
   <a id="subscriptionLink" class="subscription-link" href="/subscription.html">Manage Subscription</a>
-  <p style="font-size:14px;text-align:center;margin-bottom:0;">View plans, pricing and renewal options</p>
+  <p style="font-size:14px;text-align:center;margin-bottom:0;"><span id="subscriptionHint">View plans, pricing and renewal options</span></p>
+   <p id="scheduledAccess" class="hidden notice notice-info"></p>
 </section>
 <div id="appointmentsView" class="card">
       <h2>Appointment Openings</h2>
@@ -208,7 +210,7 @@ button:disabled { opacity: .6; }
 <div id="profileGate" class="notice notice-warning" role="status">
   <strong id="profileGateTitle">Checking business profile...</strong>
   <p id="profileGateDetail">Please wait.</p>
-  <button type="button" class="secondary" onclick="showDashboardView('profile'); document.getElementById('businessEditForm').scrollIntoView({behavior:'smooth'});">Complete Business Profile</button>
+  <button type="button" class="secondary" id="profileGateButton" onclick="showDashboardView('profile'); document.getElementById('businessEditForm').scrollIntoView({behavior:'smooth'});">Complete Business Profile</button>
 </div>
 <form id="openingForm" class="hidden">
   <label for="serviceName">Service or appointment</label>
@@ -349,6 +351,7 @@ for(const id of ["openingForm","editOpeningForm","businessEditForm","loginForm"]
 let profileReady = false;
 function setProfileGate(ready, detail, title) {
   profileReady = ready;
+  document.getElementById("profileGateButton").classList.toggle("hidden", /suspended|unable to verify/i.test(detail || ""));
   document.getElementById("profileGate").classList.toggle("hidden", ready);
   document.getElementById("openingForm").classList.toggle("hidden", !ready);
   document.getElementById("profileGateTitle").textContent = title || "Complete Your Business Profile";
@@ -359,13 +362,16 @@ async function checkProfile(businessId) {
   const {data,error} = await client.rpc("is_business_profile_complete", {check_business_id:businessId});
   if (error) throw new Error("Unable to verify your business profile. Please refresh and try again.");
   if (data !== true) throw new Error("Please complete all required business information before creating appointment openings.");
+  const suspension = await client.rpc("is_business_suspended", {check_business_id:businessId});
+  if (suspension.error) throw new Error("Unable to verify account status. Please refresh.");
+  if (suspension.data === true) throw new Error("Your business is suspended. Please contact support.");
 }
 async function refreshProfileGate(businessId) {
   try { await checkProfile(businessId); setProfileGate(true); }
-  catch(error) { setProfileGate(false,error.message); }
+  catch(error) { setProfileGate(false,error.message,/suspended/i.test(error.message) ? "Business account suspended" : undefined); }
 }
 let subscriptionRequest = 0;
-const expiryMessage = "Your subscription is not active. You can save drafts, but publishing requires an active trial or subscription.";
+const expiryMessage = "Your subscription is not active. You can save drafts, but publishing requires an active trial, complimentary access or subscription.";
 async function checkPublishing(businessId) {
   await checkProfile(businessId);
   const {data,error} = await client.rpc("is_business_eligible", {check_business_id:businessId});
@@ -380,26 +386,69 @@ async function loadSubscription(businessId) {
   const progress = document.getElementById("trialProgress");
   const offer = document.getElementById("subscriptionOffer");
   const link = document.getElementById("subscriptionLink");
+  const hint = document.getElementById("subscriptionHint");
+  const scheduled = document.getElementById("scheduledAccess");
+  scheduled.classList.add("hidden"); scheduled.textContent = "";
+  link.classList.remove("hidden");
+  hint.textContent = "View plans, pricing and renewal options";
   link.textContent = "Manage Subscription";
   const card = document.getElementById("subscriptionCard");
-  card.classList.remove("notice","notice-error","notice-warning");
+  card.classList.remove("notice","notice-error","notice-warning","notice-success","notice-info");
   title.textContent = "Checking subscription...";
   detail.textContent = date.textContent = "";
   progress.classList.add("hidden"); offer.classList.add("hidden");
   try {
-    const [e,p,v] = await Promise.all([
+    const [e,p,v,c,u] = await Promise.all([
       client.from("business_eligibility").select("approval_status,approved_at,trial_ends_at").eq("business_id",businessId).single(),
       client.from("business_subscriptions").select("plan_type,starts_at,ends_at,paid_at,status").eq("business_id",businessId).eq("status","paid").not("paid_at","is",null),
-      client.rpc("is_business_eligible",{check_business_id:businessId})
+      client.rpc("is_business_eligible",{check_business_id:businessId}),
+      client.rpc("get_my_complimentary_access"),
+      client.rpc("is_business_suspended",{check_business_id:businessId})
     ]);
     if(request !== subscriptionRequest) return;
-    if(e.error || p.error || v.error) throw new Error("Unavailable");
+    if(e.error || p.error || v.error || c.error || u.error) throw new Error("Unavailable");
     const now = Date.now(), trial = Date.parse(e.data.trial_ends_at), start = Date.parse(e.data.approved_at);
     const paid = (p.data || []).filter(x=>Date.parse(x.starts_at)<=now && Date.parse(x.ends_at)>now).sort((a,b)=>Date.parse(b.ends_at)-Date.parse(a.ends_at))[0];
     const activeTrial = start<=now && trial>now;
     const days = end=>Math.max(0,Math.ceil((end-now)/86400000));
     const format = end=>new Date(end).toLocaleDateString("en-CA",{dateStyle:"long"});
-    if(v.data !== true) {
+    const grants = (c.data || []).filter(x=>x.business_id===businessId && ["active","scheduled"].includes(x.status));
+    const activeGift = grants.find(x=>x.status==="active");
+    const futureGifts = grants.filter(x=>x.status==="scheduled").sort((a,b)=>Date.parse(a.starts_at)-Date.parse(b.starts_at));
+    const intervals = grants.map(x=>[Date.parse(x.starts_at),x.indefinite?Infinity:Date.parse(x.ends_at)]);
+    intervals.push([start,trial]);
+    for(const x of p.data || []) intervals.push([Date.parse(x.starts_at),Date.parse(x.ends_at)]);
+    intervals.sort((a,b)=>a[0]-b[0]);
+    let coveredUntil = now;
+    for(const [a,b] of intervals) if(a<=coveredUntil && b>coveredUntil) coveredUntil=b;
+    const coveredLater = end=>coveredUntil>end;
+    if(futureGifts.length && !u.data) {
+      const next=futureGifts[0];
+      scheduled.textContent="Complimentary access scheduled: "+format(next.starts_at)+(next.indefinite?" — no expiry date.":" to "+format(next.ends_at)+".");
+      scheduled.classList.remove("hidden");
+    }
+    document.getElementById("accountStatus").textContent = u.data===true ? "Suspended" : "Approved";
+    if(u.data===true) {
+      card.classList.add("notice","notice-error");
+      title.textContent="Business account suspended";
+      detail.textContent="Your openings are hidden. You cannot create or edit active openings. Please contact support; payment will not remove a suspension.";
+      link.classList.add("hidden"); hint.textContent="";
+      setProfileGate(false,"Your business is suspended. Please contact support.","Business account suspended");
+    } else if(v.data===true && activeGift) {
+      const end=activeGift.indefinite?Infinity:Date.parse(activeGift.ends_at);
+      card.classList.add("notice", "notice-success");
+      title.textContent=activeGift.indefinite?"Indefinite complimentary access":"Complimentary access active";
+      detail.textContent=activeGift.indefinite?"Unlimited appointment listings. No expiry date or subscription payments required.":days(end)+" days remaining in your current gifted period · Unlimited appointment listings";
+      date.textContent=activeGift.indefinite?"No expiry date":"Current complimentary period ends: "+format(end);
+      if(coveredLater(end)) date.textContent += coveredUntil===Infinity?". Further access has no expiry date.":". Continuous access until "+format(coveredUntil)+".";
+      link.classList.add("hidden"); hint.textContent="No payment required during complimentary access.";
+      if(Number.isFinite(coveredUntil) && days(coveredUntil)<=7) {
+        card.classList.remove("notice-success"); card.classList.add("notice-warning");
+        title.textContent="Complimentary access ending soon";
+        link.classList.remove("hidden"); link.textContent="View Subscription Plans";
+        offer.classList.remove("hidden"); hint.textContent="Choose a plan to continue after your access ends.";
+      }
+    } else if(v.data !== true) {
       card.classList.add("notice","notice-error");
       title.textContent = "Your subscription is not active";
       link.textContent = "Reactivate Subscription";
@@ -411,22 +460,26 @@ async function loadSubscription(businessId) {
       date.textContent = "Free trial ends: "+format(trial);
       progress.value = Math.max(0,Math.min(100,100*(trial-now)/(trial-start)));
       progress.classList.remove("hidden");
-      if(days(trial)<=10) { link.textContent = "Choose Your Plan"; offer.classList.remove("hidden"); card.classList.add("notice","notice-warning"); }
+      if(days(trial)<=10 && !coveredLater(trial)) { link.textContent = "Choose Your Plan"; offer.classList.remove("hidden"); card.classList.add("notice","notice-warning"); }
     } else if(paid) {
       const end = Date.parse(paid.ends_at);
       title.textContent = (paid.plan_type === "annual" ? "Annual" : "Monthly")+" subscription active";
       detail.textContent = days(end)+" days remaining";
       date.textContent = "Current paid period ends: "+format(end);
-      if(days(end)<=(paid.plan_type === "annual" ? 30 : 7)) { link.textContent = "Renew Subscription"; offer.classList.remove("hidden"); card.classList.add("notice","notice-warning"); }
+      if(days(end)<=(paid.plan_type === "annual" ? 30 : 7) && !coveredLater(end)) { link.textContent = "Renew Subscription"; offer.classList.remove("hidden"); card.classList.add("notice","notice-warning"); }
     } else {
       title.textContent = "Your account is eligible";
       detail.textContent = "Subscription dates could not be displayed. Please refresh.";
+    }
+    if(v.data===true && !activeGift && coveredLater(activeTrial && (!paid || trial>=Date.parse(paid.ends_at)) ? trial : Date.parse(paid?.ends_at))) {
+      hint.textContent="Further access is already scheduled. No renewal needed at the current period end.";
     }
     document.getElementById("trialMessage").textContent = date.textContent || title.textContent;
     document.getElementById("availabilityLabel").textContent = v.data === true ? "Currently available" : "Saved upcoming openings (hidden)";
   } catch(error) {
     if(request !== subscriptionRequest) return;
     card.classList.add("notice","notice-warning");
+    link.classList.add("hidden"); hint.textContent="";
     title.textContent = "Subscription information unavailable";
     detail.textContent = "Refresh the page to try again.";
     document.getElementById("trialMessage").textContent = title.textContent;
