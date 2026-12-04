@@ -344,8 +344,9 @@ min-width: 0;
         appointment times into new opportunities.
         Post an opening and let nearby customers find you.
       </p>
+      <p id="liveOffer" role="status" aria-live="polite" style="font-weight:bold;">Loading current business offers…</p>
       <button type="button" id="businessButton">
-        View Plans & Free Trial
+        View Business Plans
       </button>
       
 <p style="margin-top: 18px; text-align: center;">
@@ -655,6 +656,20 @@ if (matches.length > 10) {
     "sb_publishable_brnqWUHE-F7TUx-6OcLgzw_Mk-aFOFy",
     { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false } }
   );
+
+
+  async function loadBusinessOffer() {
+    const offer = document.getElementById("liveOffer");
+    try {
+      const {data, error} = await supabaseClient.rpc("get_public_subscription_prices", {p_country_code:"CA"}).abortSignal(AbortSignal.timeout(12000));
+      if (error || !data || data.country_code !== "CA" || data.currency !== "CAD" || !Number.isInteger(data.free_trial_days) || data.free_trial_days < 0 || data.free_trial_days > 365 || !Number.isInteger(data.monthly_price_cents) || data.monthly_price_cents <= 0 || !Number.isInteger(data.annual_price_cents) || data.annual_price_cents <= 0) throw new Error("Settings unavailable");
+      const money = cents => new Intl.NumberFormat("en-CA", {style:"currency",currency:"CAD",currencyDisplay:"code",minimumFractionDigits:0,maximumFractionDigits:2}).format(cents/100);
+      offer.textContent = (data.free_trial_days > 0 ? `Your first ${data.free_trial_days} days are FREE! ` : "") + `Plans: ${money(data.monthly_price_cents)}/month or ${money(data.annual_price_cents)}/year.`;
+    } catch {
+      offer.textContent = "View subscription plans for current offers and pricing.";
+    }
+  }
+  loadBusinessOffer();
 
   async function loadRealOpenings() {
   const { data, error } = await supabaseClient
