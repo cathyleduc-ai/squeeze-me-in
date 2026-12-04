@@ -24,8 +24,9 @@
   <header><a href="/">Squeeze Me In</a></header>
   <main>
     <h1>Grow your business with us!</h1>
+    <p class="small">Business registration is currently available in Canada only.</p>
     <div class="offer">
-      <strong>🎉 Your first 90 days are FREE!</strong>
+      <strong id="liveOffer" role="status" aria-live="polite">Loading current business offers…</strong>
       <p>Post last-minute appointment openings and help local customers discover your business.</p>
       <p><strong>No credit card required to sign up.</strong></p>
     </div>
@@ -39,18 +40,18 @@
       <input id="streetAddress" autocomplete="street-address">
       <label for="city">City</label>
       <input id="city" required autocomplete="address-level2">
-      <label for="province">Province / State</label>
+      <label for="province">Province or territory</label>
       <input id="province" required autocomplete="address-level1">
-      <label for="postalCode">Postal / ZIP code</label>
+      <label for="postalCode">Postal code</label>
       <input id="postalCode" required autocomplete="postal-code">
       <label for="email">Business email</label>
       <input id="email" type="email" required autocomplete="email">
       <label for="password">Create password</label>
       <input id="password" type="password" required minlength="8" autocomplete="new-password">
-      <button id="signupButton" type="submit">Create Free Business Account</button>
+      <button id="signupButton" type="submit">Create Business Account</button>
     </form>
     <p id="message" role="status" aria-live="polite"></p>
-    <p class="small">Your free trial will be activated when your business account is approved. No automatic charges are set up.</p>
+    <p class="small">Any available free trial begins when your business account is approved. No automatic charges are set up.</p>
   </main>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script>
@@ -58,6 +59,20 @@
     "https://zhgieqcdirxywwbyprlo.supabase.co",
     "sb_publishable_brnqWUHE-F7TUx-6OcLgzw_Mk-aFOFy"
   );
+
+  async function loadBusinessOffer() {
+    const offer = document.getElementById("liveOffer");
+    try {
+      const {data, error} = await supabaseClient.rpc("get_public_subscription_prices", {p_country_code:"CA"}).abortSignal(AbortSignal.timeout(12000));
+      if (error || !data || data.country_code !== "CA" || data.currency !== "CAD" || !Number.isInteger(data.free_trial_days) || data.free_trial_days < 0 || data.free_trial_days > 365 || !Number.isInteger(data.monthly_price_cents) || data.monthly_price_cents <= 0 || !Number.isInteger(data.annual_price_cents) || data.annual_price_cents <= 0) throw new Error("Settings unavailable");
+      const money = cents => new Intl.NumberFormat("en-CA", {style:"currency",currency:"CAD",currencyDisplay:"code",minimumFractionDigits:0,maximumFractionDigits:2}).format(cents/100);
+      offer.textContent = (data.free_trial_days > 0 ? `Your first ${data.free_trial_days} days are FREE! ` : "") + `Plans: ${money(data.monthly_price_cents)}/month or ${money(data.annual_price_cents)}/year.`;
+    } catch {
+      offer.textContent = "View subscription plans for current offers and pricing.";
+    }
+  }
+  loadBusinessOffer();
+
   const signupForm = document.getElementById("signupForm");
   const signupButton = document.getElementById("signupButton");
   const message = document.getElementById("message");
