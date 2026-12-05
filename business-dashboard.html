@@ -196,6 +196,8 @@ button:disabled { opacity: .6; }
   </form>
 
   <p id="editMessage" role="status"></p>
+<p id="zoneStatus" role="status"></p>
+<button type="button" class="secondary" id="retryLocation">Verify Saved Business Location</button>
 </div>
     </div>  
     <section id="subscriptionCard" class="card" aria-live="polite">
@@ -236,7 +238,8 @@ button:disabled { opacity: .6; }
   <option value="Other Services">Other Services</option>
 </select>
 
-  <label for="appointmentDate">Appointment date and time</label>
+  <label for="appointmentDate">Appointment date and time (business local time)</label>
+<p id="appointmentZone" role="status"></p>
   <input id="appointmentDate" type="datetime-local" required
   style="background:#ffffff; border:1px solid #cccccc; border-radius:10px; padding:14px; width:100%; box-sizing:border-box; color:#1f2937;">
 
@@ -285,7 +288,7 @@ button:disabled { opacity: .6; }
   <option value="Other Services">Other Services</option>
 </select>
 
-    <label for="editOpeningDate">Appointment date and time</label>
+    <label for="editOpeningDate">Appointment date and time (business local time)</label>
     <input id="editOpeningDate" type="datetime-local" required>
 
     <label for="editOpeningDescription">Description (optional)</label>
@@ -354,6 +357,37 @@ for(const id of noticeIds) {
 }
 for(const id of ["openingForm","editOpeningForm","businessEditForm","loginForm"]) document.getElementById(id).addEventListener("submit",clearNotices,true);
 
+function validZone(zone) {
+  if (typeof zone !== "string" || !zone) return false;
+  try { new Intl.DateTimeFormat("en-CA", {timeZone:zone}); return true; } catch { return false; }
+}
+function locationReady(b) { return Number.isFinite(b?.latitude) && Number.isFinite(b?.longitude) && validZone(b?.timezone); }
+function localInput(instant, zone) {
+  if (!validZone(zone)) throw new Error("Please verify your business time zone first.");
+  const parts = new Intl.DateTimeFormat("en-CA", {timeZone:zone,year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",hourCycle:"h23"}).formatToParts(new Date(instant));
+  const p = Object.fromEntries(parts.map(x=>[x.type,x.value]));
+  return `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}`;
+}
+function localToInstant(value, zone) {
+  if (!validZone(zone)) throw new Error("Please verify your business time zone first.");
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value)) throw new Error("Please enter a valid appointment date and time.");
+  const wall = Date.parse(value+":00Z");
+  if (!Number.isFinite(wall)) throw new Error("Please enter a valid appointment date and time.");
+  const offsets = new Set();
+  for (let h=-48; h<=48; h+=6) {
+    const t=wall+h*3600000;
+    offsets.add(Date.parse(localInput(t,zone)+":00Z")-t);
+  }
+  const matches=[...offsets].map(o=>wall-o).filter(t=>localInput(t,zone)===value);
+  if (matches.length!==1) throw new Error(matches.length ? "This time occurs twice during a clock change. Please choose another time." : "This time does not exist during a clock change. Please choose another time.");
+  return new Date(matches[0]);
+}
+async function readLocation(id) {
+  const {data,error}=await client.from("businesses").select("latitude,longitude,timezone").eq("id",id).single();
+  if(error || !locationReady(data)) throw new Error("Please verify your business location and time zone first.");
+  return data;
+}
+
 let profileReady = false;
 function setProfileGate(ready, detail, title) {
   profileReady = ready;
@@ -368,6 +402,7 @@ async function checkProfile(businessId) {
   const {data,error} = await client.rpc("is_business_profile_complete", {check_business_id:businessId});
   if (error) throw new Error("Unable to verify your business profile. Please refresh and try again.");
   if (data !== true) throw new Error("Please complete all required business information before creating appointment openings.");
+  await readLocation(businessId);
   const suspension = await client.rpc("is_business_suspended", {check_business_id:businessId});
   if (suspension.error) throw new Error("Unable to verify account status. Please refresh.");
   if (suspension.data === true) throw new Error("Your business is suspended. Please contact support.");
@@ -534,15 +569,15 @@ async function verifyInitialLocation(user, profile) {
   const key = JSON.stringify([user.id, profile.street_address, profile.city, province, postal]);
   if (automaticLocationAttempts.has(key)) return;
   const {data: business, error} = await client.from("businesses")
-    .select("latitude,longitude").eq("owner_id", user.id).single();
+    .select("latitude,longitude,timezone").eq("owner_id", user.id).single();
   if (error || !business) return;
-  if (Number.isFinite(business.latitude) && Number.isFinite(business.longitude)) return;
+  if (locationReady(business)) return;
   if (automaticLocationAttempts.has(key)) return;
   automaticLocationAttempts.add(key);
   setProfileGate(false, "Please wait while we verify your registered address.", "Checking Business Location");
   try {
     const {data, error: locationError} = await client.functions.invoke("geocode-business", {body: {}});
-    if (locationError || !Number.isFinite(data?.latitude) || !Number.isFinite(data?.longitude)) throw new Error("Location unavailable");
+    if (locationError || !locationReady(data)) throw new Error("Location unavailable");
     document.getElementById("editMessage").textContent = "Business location verified successfully!";
   } catch {
     document.getElementById("editMessage").textContent = "Location could not be verified. Please check your business address and save your profile to try again.";
@@ -669,7 +704,7 @@ document.getElementById("openingForm")
       const dateValue =
         document.getElementById("appointmentDate").value;
 
-      const appointmentDate = new Date(dateValue);
+      const appointmentDate = localToInstant(dateValue, (await readLocation(business.id)).timezone);
 
       if (!serviceName || !dateValue ||
           isNaN(appointmentDate.getTime()) ||
@@ -846,13 +881,13 @@ document.getElementById("businessEditForm")
         if (!completeAddress) {
           locationNotice = "Business information saved. Complete your address to enable location search.";
         } else {
-          const {data: existing, error: existingError} = await client.from("businesses").select("latitude,longitude").eq("owner_id",user.id).single();
+          const {data: existing, error: existingError} = await client.from("businesses").select("latitude,longitude,timezone").eq("owner_id",user.id).single();
           if (existingError) throw existingError;
-          if (Number.isFinite(existing?.latitude) && Number.isFinite(existing?.longitude)) {
+          if (locationReady(existing)) {
             locationNotice = "Business information saved successfully! Location verified.";
           } else {
           const { data, error: locationError } = await client.functions.invoke("geocode-business", { body: {} });
-          if (locationError || !Number.isFinite(data?.latitude) || !Number.isFinite(data?.longitude)) {
+          if (locationError || !locationReady(data)) {
             throw locationError || new Error("Coordinates not returned");
           }
           locationNotice = "Business information saved successfully! Location updated.";
@@ -949,7 +984,7 @@ async function loadMyOpenings() {
 
   const { data: business, error: businessError } = await client
     .from("businesses")
-    .select("id")
+    .select("id,timezone,latitude,longitude")
     .eq("owner_id", user.id)
     .maybeSingle();
 
@@ -958,6 +993,9 @@ async function loadMyOpenings() {
     return;
   }
 
+  const zone=locationReady(business)?business.timezone:null;
+  document.getElementById("zoneStatus").textContent=zone?"Verified business time zone: "+zone:"Business time zone not verified. Verify your saved address.";
+  document.getElementById("appointmentZone").textContent=zone?"All appointment times use "+zone:"Location verification required.";
   await refreshProfileGate(business.id);
   await loadSubscription(business.id);
   if (!profileReady) document.getElementById("availabilityLabel").textContent = "Saved upcoming openings (hidden)";
@@ -993,10 +1031,7 @@ async function loadMyOpenings() {
 
     const details = document.createElement("p");
     details.textContent =
-      new Date(opening.appointment_at).toLocaleString("en-CA", {
-        dateStyle: "medium",
-        timeStyle: "short"
-      });
+      zone ? new Date(opening.appointment_at).toLocaleString("en-CA", {dateStyle:"medium",timeStyle:"short",timeZone:zone})+" ("+zone+")" : opening.appointment_at+" (UTC; business time zone unverified)";
 
     const status = document.createElement("p");
     status.textContent = "Status: " + opening.status;
@@ -1048,13 +1083,12 @@ editButton.addEventListener("click", () => {
     opening.service_name || "";
 document.getElementById("editOpeningCategory").value =
   opening.category || "";
-  const date = new Date(opening.appointment_at);
-  const localDate = new Date(
-    date.getTime() - date.getTimezoneOffset() * 60000
-  );
-
-  document.getElementById("editOpeningDate").value =
-    localDate.toISOString().slice(0, 16);
+  if (!zone) return;
+  const local=localInput(opening.appointment_at,zone);
+  document.getElementById("editOpeningDate").value=local;
+  panel.dataset.zone=zone;
+  panel.dataset.originalLocal=local;
+  panel.dataset.originalInstant=opening.appointment_at;
 
   document.getElementById("editOpeningDescription").value =
     opening.description || "";
@@ -1182,12 +1216,7 @@ const category = document.getElementById("editOpeningCategory").value;
       return;
     }
 
-    const appointmentDate = new Date(dateValue);
-
-    if (Number.isNaN(appointmentDate.getTime()) || appointmentDate <= new Date()) {
-      message.textContent = "Please enter a future date and time.";
-      return;
-    }
+    let appointmentDate;
 
     message.textContent = "Saving changes...";
 
@@ -1209,7 +1238,13 @@ const category = document.getElementById("editOpeningCategory").value;
       return;
     }
 
-    try { await checkProfile(business.id); } catch(error) { message.textContent = error.message; return; }
+    try {
+      await checkProfile(business.id);
+      const zone=(await readLocation(business.id)).timezone;
+      if(zone!==panel.dataset.zone) throw new Error("Business time zone changed. Reopen the appointment before editing.");
+      appointmentDate = dateValue===panel.dataset.originalLocal ? new Date(panel.dataset.originalInstant) : localToInstant(dateValue,zone);
+      if(appointmentDate<=new Date()) throw new Error("Please enter a future date and time.");
+    } catch(error) { message.textContent = error.message; return; }
     if(panel.dataset.openingStatus === "available") {
       try { await checkPublishing(business.id); } catch(error) { message.textContent = error.message; return; }
     }
@@ -1241,6 +1276,20 @@ const category = document.getElementById("editOpeningCategory").value;
     await loadMyOpenings();
   });
 
+document.getElementById("retryLocation").addEventListener("click", async function() {
+  this.disabled=true;
+  const output=document.getElementById("editMessage");
+  setProfileGate(false,"Please wait while we verify your saved address.","Checking Business Location");
+  try {
+    const {data,error}=await client.functions.invoke("geocode-business",{body:{}});
+    if(error || !locationReady(data)) throw new Error("Location unavailable");
+    await loadMyOpenings();
+    output.textContent="Business location verified successfully!";
+  } catch {
+    await loadMyOpenings();
+    output.textContent="Location could not be verified. Please check your saved address and try again.";
+  } finally { this.disabled=false; }
+});
 loadDashboard();
 </script>
 
