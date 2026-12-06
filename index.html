@@ -289,7 +289,7 @@ min-width: 0;
 
         <input id="businessSearch" type="search" maxlength="120" placeholder="Search by business name (optional)" aria-label="Search by business name (optional)">
         <button type="submit">Find an Opening →</button>
-        <p class="search-note">Distances are approximate straight-line distances. Choose Any distance to search across Canada without a location.</p>
+        <p class="search-note">Appointment dates and times are local to each business. Distances are approximate straight-line distances. Choose Any distance to search across Canada without a location.</p>
       </form>
     </section>
 <div style="text-align:center; padding:22px 16px;">
@@ -374,12 +374,7 @@ const SUPABASE_KEY = "sb_publishable_brnqWUHE-F7TUx-6OcLgzw_Mk-aFOFy";
       new Date().getFullYear();
 
     const dateInput = document.getElementById("date");
-    const today = new Date();
-    const localDate = new Date(
-      today.getTime() - today.getTimezoneOffset() * 60000
-    ).toISOString().split("T")[0];
-
-    dateInput.min = localDate;
+    // Dates refer to the business location, not the visitor device.
     dateInput.value = "";
     const dateHint = document.getElementById("dateHint");
     const clearDate = document.getElementById("clearDate");
@@ -461,12 +456,18 @@ async function lookupLocation(searchText) {
   }
   return data;
 }
-function appointmentDay(value) {
-  const parts = Object.fromEntries(new Intl.DateTimeFormat("en-CA", {
-    timeZone:"America/Vancouver", year:"numeric", month:"2-digit", day:"2-digit"
-  }).formatToParts(new Date(value)).map(p => [p.type,p.value]));
-  return `${parts.year}-${parts.month}-${parts.day}`;
+function appointmentDay(item) {
+  return item.local_appointment_date;
 }
+function appointmentLabel(item) {
+  // Format the server-calculated wall time as UTC to avoid browser zone rules.
+  const wall = new Date(item.local_appointment_time + "Z");
+  return wall.toLocaleString("en-CA", {
+    timeZone: "UTC", month: "short", day: "numeric", year: "numeric",
+    hour: "numeric", minute: "2-digit", hour12: true
+  }) + " (local time · " + item.timezone + ")";
+}
+
 searchForm.addEventListener("submit", async function(event) {
   event.preventDefault();
   if (searching) return;
@@ -502,14 +503,14 @@ searchForm.addEventListener("submit", async function(event) {
         ? distanceKm(customerCoordinates.latitude,customerCoordinates.longitude,item.latitude,item.longitude) : null;
       return searchRadius === Infinity || (item.distance !== null && item.distance <= searchRadius);
     });
-    let matches = eligible.filter(item => !selectedDate || appointmentDay(item.appointment_at) === selectedDate);
+    let matches = eligible.filter(item => !selectedDate || appointmentDay(item) === selectedDate);
     let fallback = false;
     if (!matches.length && selectedDate) {
       const end = new Date(selectedDate + "T00:00:00Z");
       end.setUTCDate(end.getUTCDate()+14);
       const endDay = end.toISOString().slice(0,10);
       matches = eligible.filter(item => {
-        const day = appointmentDay(item.appointment_at);
+        const day = appointmentDay(item);
         return day > selectedDate && day <= endDay;
       });
       fallback = matches.length > 0;
@@ -547,15 +548,7 @@ function displayOpenings() {
       const details = document.createElement("p");
       details.textContent =
   item.location + (item.distance !== null ? " · " + item.distance.toFixed(1) + " km away" : "") + " · " +
-  new Date(item.appointment_at).toLocaleString("en-CA", {
-    timeZone: "America/Vancouver",
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-    timeZoneName: "short"
-  });
+  appointmentLabel(item);
 const address = document.createElement("p");
 
 address.textContent = [
@@ -672,58 +665,26 @@ if (matches.length > 10) {
   loadBusinessOffer();
 
   async function loadRealOpenings() {
-  const { data, error } = await supabaseClient
-    .from("appointment_openings")
-    .select("id, business_id, service_name, category, appointment_at, expires_at, status, booking_url, phone")
-    .eq("status", "available")
-    .gt("appointment_at", new Date().toISOString())
-.gt("expires_at", new Date().toISOString());
-
-  if (error) {
-    console.error("Error loading openings:", error);
-    throw error;
-  }
-
-    
-const { data: directory, error: directoryError } =
-  await supabaseClient
-    .from("business_directory")
-    .select("business_id, business_name, host_business_name, category, street_address, city, province_state, postal_code, phone, booking_url, website_url, latitude, longitude");
-
-if (directoryError) {
-  console.error("Error loading business directory:", directoryError);
-  throw directoryError;
-}
-
-    window.realAppointments = (data || [])
-  .map(item => {
-    const business = (directory || []).find(
-      entry => entry.business_id === item.business_id
-    );
-
-    if (!business) {
-  console.warn("Opening has no matching directory entry");
-  return null;
-}
-
-    return {
+    const rows = [];
+    const pageSize = 200;
+    for (let offset = 0; ; offset += pageSize) {
+      const {data, error} = await supabaseClient
+        .from("public_local_openings")
+        .select("*")
+        .order("appointment_at", {ascending:true})
+        .order("id", {ascending:true})
+        .range(offset, offset + pageSize - 1)
+        .abortSignal(AbortSignal.timeout(20000));
+      if (error) throw error;
+      rows.push(...(data || []));
+      if (!data || data.length < pageSize) break;
+    }
+    window.realAppointments = Array.from(new Map(rows.map(item => [item.id, {
       ...item,
-      business: business.business_name,
-      host_business_name: business.host_business_name,
-      category: item.category || business.category,
-      location: business.city,
-      province_state: business.province_state,
-      street_address: business.street_address,
-      postal_code: business.postal_code,
-      latitude: business.latitude == null ? null : Number(business.latitude),
-longitude: business.longitude == null ? null : Number(business.longitude),
-      booking_url: business.booking_url,
-      website_url: business.website_url,
-      phone: item.phone || business.phone
-    };
-  })
-  .filter(Boolean);
-}
+      latitude: item.latitude == null ? null : Number(item.latitude),
+      longitude: item.longitude == null ? null : Number(item.longitude)
+    }])).values());
+  }
 
 window.realAppointments = [];
   
