@@ -294,7 +294,7 @@ button:disabled { opacity: .6; }
     <label for="editOpeningDescription">Description (optional)</label>
     <textarea id="editOpeningDescription" rows="3"></textarea>
 
-    <button type="submit">Save Changes</button>
+    <div id="reviewConfirmRow" class="notice notice-warning hidden"><label><input style="width:auto" type="checkbox" id="reviewConfirm"> I confirm the date and time at my new business location.</label></div><button type="submit">Save Changes</button>
     <button type="button" id="cancelOpeningEdit"
             style="background:#64748b;">Cancel</button>
 
@@ -380,8 +380,10 @@ async function readLocation(id) {
 }
 
 let profileReady = false;
+let displayedBusiness = null;
 function setProfileGate(ready, detail, title) {
   profileReady = ready;
+  if (!ready) displayedBusiness = null;
   document.getElementById("profileGateButton").classList.toggle("hidden", /suspended|unable to verify/i.test(detail || ""));
   document.getElementById("profileGate").classList.toggle("hidden", ready);
   document.getElementById("openingForm").classList.toggle("hidden", !ready);
@@ -654,83 +656,24 @@ document.getElementById("businessStreetAddress").textContent =
   await verifyInitialLocation(user, profile);
 }
 
-document.getElementById("openingForm")
-  .addEventListener("submit", async function(event) {
-    event.preventDefault();
-
-    const output = document.getElementById("openingMessage");
-    output.textContent = "Saving your opening...";
-
-    try {
-      const { data: { user }, error: userError } =
-        await client.auth.getUser();
-
-      if (userError || !user) {
-        throw new Error("Please sign in again.");
-      }
-
-      const { data: profile, error: profileError } = await client
-        .from("business_profiles")
-        .select("status")
-        .eq("owner_id", user.id)
-        .single();
-
-      if (profileError || profile?.status !== "approved") {
-        throw new Error("Your business must be approved first.");
-      }
-
-      const { data: business, error: businessError } = await client
-        .from("businesses")
-        .select("id")
-        .eq("owner_id", user.id)
-        .single();
-
-      if (businessError || !business) {
-        throw new Error("Your business record could not be found.");
-      }
-
-      const serviceName =
-        document.getElementById("serviceName").value.trim();
-
-      const dateValue =
-        document.getElementById("appointmentDate").value;
-
-      const appointmentDate = await localToInstant(dateValue, business.id);
-
-      if (!serviceName || !dateValue ||
-          isNaN(appointmentDate.getTime()) ||
-          appointmentDate <= new Date()) {
-        throw new Error("Please enter a future appointment date and time.");
-      }
-
-      const description =
-        document.getElementById("openingDescription").value.trim();
-const category = document.getElementById("openingCategory").value;
-      await checkProfile(business.id);
-      if (event.submitter?.value === "publish") await checkPublishing(business.id);
-      const { error: insertError } = await client
-        .from("appointment_openings")
-        .insert({
-          business_id: business.id,
-          service_name: serviceName,
-          category: category,
-          description: description || null,
-          appointment_at: appointmentDate.toISOString(),
-          expires_at: appointmentDate.toISOString(),
-          status: event.submitter?.value === "publish" ? "available" : "draft"
-        });
-
-      if (insertError) throw insertError;
-
-      output.textContent = event.submitter?.value === "publish"
-  ? "Opening published successfully!"
-  : "Opening saved as draft successfully!";
-      event.target.reset();
-await loadMyOpenings();
-    } catch (error) {
-      output.textContent = "Save error: " + error.message;
-    }
+async function secureSave(b, fields) {
+  const {data,error}=await client.rpc("save_appointment_v2", {
+    p_business_id:b.id,p_expected_revision:b.location_revision,...fields
   });
+  if(error || !data) throw new Error(error?.message || "Save failed.");
+}
+document.getElementById("openingForm").addEventListener("submit",async function(event){
+  event.preventDefault();
+  const b=displayedBusiness, output=document.getElementById("openingMessage");
+  if(!b || !profileReady) {output.textContent="Please refresh and verify your location.";return;}
+  const publish=event.submitter?.value==="publish";
+  const buttons=[...this.querySelectorAll("button")]; buttons.forEach(x=>x.disabled=true);
+  try {
+    await secureSave(b,{p_service_name:document.getElementById("serviceName").value.trim(),p_category:document.getElementById("openingCategory").value,p_description:document.getElementById("openingDescription").value.trim()||null,p_local_time:document.getElementById("appointmentDate").value,p_publish:publish});
+    this.reset(); output.textContent=publish?"Opening published successfully!":"Opening saved as draft successfully!";
+    await loadMyOpenings();
+  } catch(e){output.textContent="Save error: "+e.message;} finally {buttons.forEach(x=>x.disabled=false);}
+});
 
 document.getElementById("loginForm")
   .addEventListener("submit", async function(event) {
@@ -975,7 +918,7 @@ async function loadMyOpenings() {
 
   const { data: business, error: businessError } = await client
     .from("businesses")
-    .select("id,timezone,latitude,longitude")
+    .select("id,timezone,latitude,longitude,location_revision")
     .eq("owner_id", user.id)
     .maybeSingle();
 
@@ -989,12 +932,13 @@ async function loadMyOpenings() {
   document.getElementById("appointmentZone").textContent=zone?"All appointment times use "+zone:"Location verification required.";
   await refreshProfileGate(business.id);
   await loadSubscription(business.id);
+  displayedBusiness=profileReady?business:null;
   if (!profileReady) document.getElementById("availabilityLabel").textContent = "Saved upcoming openings (hidden)";
   await loadBusinessActivity(business.id);
 
   const { data: openings, error } = await client
     .from("appointment_openings")
-    .select("id,service_name,category,appointment_at,status,description")
+    .select("id,service_name,category,appointment_at,status,description,location_revision,location_review_required,edit_revision")
     .eq("business_id", business.id)
    .in("status", ["draft", "available"])
     .gt("appointment_at", new Date().toISOString())
@@ -1013,6 +957,7 @@ async function loadMyOpenings() {
   container.replaceChildren();
 
   for (const opening of openings) {
+    const review=opening.location_review_required || String(opening.location_revision)!==String(business.location_revision);
     let local = null;
     if (zone) { try { local = await localInput(opening.appointment_at,business.id); } catch(error) { console.warn("Time conversion failed",error); } }
     const card = document.createElement("div");
@@ -1030,6 +975,7 @@ async function loadMyOpenings() {
     status.textContent = "Status: " + opening.status;
 
     card.append(name, details, status);
+    if(review){const warning=document.createElement("p");warning.className="notice notice-warning";warning.textContent="Location review required. Confirm the date and time at your new location before publishing.";card.append(warning);}
 
     if (opening.description) {
       const description = document.createElement("p");
@@ -1050,7 +996,7 @@ deleteButton.addEventListener("click", async () => {
   const { error } = await client
     .from("appointment_openings")
     .delete()
-    .eq("id", opening.id);
+    .eq("id", opening.id).eq("business_id",business.id).eq("edit_revision",opening.edit_revision).select("id");
 
   if (error) {
     notifyList("Delete failed: " + error.message,"error");
@@ -1063,7 +1009,7 @@ deleteButton.addEventListener("click", async () => {
 
 const editButton = document.createElement("button");
 editButton.type = "button";
-editButton.textContent = "Edit";
+editButton.textContent = review ? "Review Appointment" : "Edit";
 editButton.style.cssText =
   "background:#00B3B8;color:white;padding:10px 18px;margin:10px 10px 0 0;border:0;border-radius:8px;";
 
@@ -1078,6 +1024,12 @@ document.getElementById("editOpeningCategory").value =
   opening.category || "";
   if (!local) return;
   document.getElementById("editOpeningDate").value=local;
+  panel.dataset.businessId=business.id;
+  panel.dataset.revision=business.location_revision;
+  panel.dataset.editRevision=opening.edit_revision;
+  document.getElementById("reviewConfirmRow").classList.toggle("hidden",!review);
+  document.getElementById("reviewConfirm").checked=false;
+  document.getElementById("reviewConfirm").required=review;
   panel.dataset.zone=zone;
   panel.dataset.originalLocal=local;
   panel.dataset.originalInstant=opening.appointment_at;
@@ -1110,22 +1062,16 @@ publishButton.addEventListener("click", async () => {
   try { await checkPublishing(business.id); } catch(error) { notifyList(error.message,"error"); return; }
   if (!confirm("Publish this appointment for customers to see?")) return;
 
-  const { error } = await client
-    .from("appointment_openings")
-    .update({ status: "available" })
-    .eq("id", opening.id);
-
-  if (error) {
-    notifyList("Unable to publish: " + error.message,"error");
-    return;
-  }
+  publishButton.disabled=true;
+  try {await secureSave(business,{p_service_name:opening.service_name,p_category:opening.category,p_description:opening.description,p_local_time:local,p_appointment_id:opening.id,p_expected_edit_revision:opening.edit_revision,p_publish:true});}
+  catch(e){notifyList("Unable to publish: "+e.message,"error");publishButton.disabled=false;return;}
 
   notifyList("Appointment published successfully!","success");
   await loadMyOpenings();
 });
 
 if (opening.status === "draft") {
-  publishButton.disabled = !profileReady;
+  publishButton.disabled = !profileReady || review || !local;
   card.append(publishButton);
 }
 
@@ -1191,84 +1137,15 @@ document.getElementById("cancelOpeningEdit")
     document.getElementById("editOpeningPanel").classList.add("hidden");
   });
 
-document.getElementById("editOpeningForm")
-  .addEventListener("submit", async (event) => {
-    event.preventDefault();
-
-    const panel = document.getElementById("editOpeningPanel");
-    const message = document.getElementById("editOpeningMessage");
-    const openingId = panel.dataset.openingId;
-
-    const service = document.getElementById("editOpeningService").value.trim();
-    const dateValue = document.getElementById("editOpeningDate").value;
-    const description = document.getElementById("editOpeningDescription").value.trim();
-const category = document.getElementById("editOpeningCategory").value;
-    if (!openingId || !service || !dateValue || !category) {
-      message.textContent = "Please complete all required fields.";
-      return;
-    }
-
-    let appointmentDate;
-
-    message.textContent = "Saving changes...";
-
-    const { data: { user }, error: userError } = await client.auth.getUser();
-
-    if (userError || !user) {
-      message.textContent = "Please sign in again.";
-      return;
-    }
-
-    const { data: business, error: businessError } = await client
-      .from("businesses")
-      .select("id")
-      .eq("owner_id", user.id)
-      .maybeSingle();
-
-    if (businessError || !business) {
-      message.textContent = "Unable to verify your business.";
-      return;
-    }
-
-    try {
-      await checkProfile(business.id);
-      const zone=(await readLocation(business.id)).timezone;
-      if(zone!==panel.dataset.zone) throw new Error("Business time zone changed. Reopen the appointment before editing.");
-      appointmentDate = dateValue===panel.dataset.originalLocal ? new Date(panel.dataset.originalInstant) : await localToInstant(dateValue,business.id);
-      if(appointmentDate<=new Date()) throw new Error("Please enter a future date and time.");
-    } catch(error) { message.textContent = error.message; return; }
-    if(panel.dataset.openingStatus === "available") {
-      try { await checkPublishing(business.id); } catch(error) { message.textContent = error.message; return; }
-    }
-    const { data, error } = await client
-      .from("appointment_openings")
-      .update({
-        service_name: service,
-        category: category,
-        appointment_at: appointmentDate.toISOString(),
-        expires_at: appointmentDate.toISOString(),
-        description: description
-      })
-      .eq("id", openingId)
-      .eq("status", panel.dataset.openingStatus)
-      .eq("appointment_at", panel.dataset.originalInstant)
-      .eq("business_id", business.id)
-      .select("id");
-
-    if (error) {
-      message.textContent = "Unable to save changes: " + error.message;
-      return;
-    }
-
-    if (!data || data.length === 0) {
-      message.textContent = "Appointment not found or update not permitted.";
-      return;
-    }
-
-    panel.classList.add("hidden");
-    notifyList("Appointment updated successfully!","success");
-    await loadMyOpenings();
-  });
+document.getElementById("editOpeningForm").addEventListener("submit",async function(event){
+  event.preventDefault();
+  const panel=document.getElementById("editOpeningPanel"), output=document.getElementById("editOpeningMessage"), button=this.querySelector('button[type="submit"]');
+  button.disabled=true;
+  try {
+    await secureSave({id:panel.dataset.businessId,location_revision:panel.dataset.revision},{p_service_name:document.getElementById("editOpeningService").value.trim(),p_category:document.getElementById("editOpeningCategory").value,p_description:document.getElementById("editOpeningDescription").value.trim()||null,p_local_time:document.getElementById("editOpeningDate").value,p_appointment_id:panel.dataset.openingId,p_expected_edit_revision:panel.dataset.editRevision,p_confirm_location:document.getElementById("reviewConfirm").checked});
+    panel.classList.add("hidden");notifyList("Appointment updated successfully!","success");await loadMyOpenings();
+  }catch(e){output.textContent="Unable to save changes: "+e.message;}finally{button.disabled=false;}
+});
 
 document.getElementById("retryLocation").addEventListener("click", async function() {
   this.disabled=true;
