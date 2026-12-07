@@ -357,31 +357,22 @@ for(const id of noticeIds) {
 }
 for(const id of ["openingForm","editOpeningForm","businessEditForm","loginForm"]) document.getElementById(id).addEventListener("submit",clearNotices,true);
 
-function validZone(zone) {
-  if (typeof zone !== "string" || !zone) return false;
-  try { new Intl.DateTimeFormat("en-CA", {timeZone:zone}); return true; } catch { return false; }
-}
+function validZone(zone) { return typeof zone === "string" && zone.trim().length > 0; }
 function locationReady(b) { return Number.isFinite(b?.latitude) && Number.isFinite(b?.longitude) && validZone(b?.timezone); }
-function localInput(instant, zone) {
-  if (!validZone(zone)) throw new Error("Please verify your business time zone first.");
-  const parts = new Intl.DateTimeFormat("en-CA", {timeZone:zone,year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",hourCycle:"h23"}).formatToParts(new Date(instant));
-  const p = Object.fromEntries(parts.map(x=>[x.type,x.value]));
-  return `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}`;
+async function localInput(instant, businessId) {
+  const {data,error}=await client.rpc("business_utc_to_local", {p_business_id:businessId,p_utc_time:instant});
+  if(error || typeof data !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(data)) throw new Error(error?.message || "Unable to convert appointment time.");
+  return data;
 }
-function localToInstant(value, zone) {
-  if (!validZone(zone)) throw new Error("Please verify your business time zone first.");
-  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value)) throw new Error("Please enter a valid appointment date and time.");
-  const wall = Date.parse(value+":00Z");
-  if (!Number.isFinite(wall)) throw new Error("Please enter a valid appointment date and time.");
-  const offsets = new Set();
-  for (let h=-48; h<=48; h+=6) {
-    const t=wall+h*3600000;
-    offsets.add(Date.parse(localInput(t,zone)+":00Z")-t);
-  }
-  const matches=[...offsets].map(o=>wall-o).filter(t=>localInput(t,zone)===value);
-  if (matches.length!==1) throw new Error(matches.length ? "This time occurs twice during a clock change. Please choose another time." : "This time does not exist during a clock change. Please choose another time.");
-  return new Date(matches[0]);
+async function localToInstant(value, businessId) {
+  const {data,error}=await client.rpc("business_local_to_utc", {p_business_id:businessId,p_local_time:value});
+  if(error || !data || !Number.isFinite(Date.parse(data))) throw new Error(error?.message || "Unable to convert appointment time.");
+  return new Date(data);
 }
+function formatLocal(value) {
+  return new Date(value+":00Z").toLocaleString("en-CA", {dateStyle:"medium",timeStyle:"short",timeZone:"UTC"});
+}
+
 async function readLocation(id) {
   const {data,error}=await client.from("businesses").select("latitude,longitude,timezone").eq("id",id).single();
   if(error || !locationReady(data)) throw new Error("Please verify your business location and time zone first.");
@@ -704,7 +695,7 @@ document.getElementById("openingForm")
       const dateValue =
         document.getElementById("appointmentDate").value;
 
-      const appointmentDate = localToInstant(dateValue, (await readLocation(business.id)).timezone);
+      const appointmentDate = await localToInstant(dateValue, business.id);
 
       if (!serviceName || !dateValue ||
           isNaN(appointmentDate.getTime()) ||
@@ -1021,7 +1012,9 @@ async function loadMyOpenings() {
 
   container.replaceChildren();
 
-  openings.forEach(opening => {
+  for (const opening of openings) {
+    let local = null;
+    if (zone) { try { local = await localInput(opening.appointment_at,business.id); } catch(error) { console.warn("Time conversion failed",error); } }
     const card = document.createElement("div");
     card.style.cssText =
       "border:1px solid #ddd;border-radius:10px;padding:15px;margin:12px 0;";
@@ -1031,7 +1024,7 @@ async function loadMyOpenings() {
 
     const details = document.createElement("p");
     details.textContent =
-      zone ? new Date(opening.appointment_at).toLocaleString("en-CA", {dateStyle:"medium",timeStyle:"short",timeZone:zone})+" ("+zone+")" : opening.appointment_at+" (UTC; business time zone unverified)";
+      local ? formatLocal(local)+" ("+zone+")" : opening.appointment_at+" (UTC; local time unavailable)";
 
     const status = document.createElement("p");
     status.textContent = "Status: " + opening.status;
@@ -1083,8 +1076,7 @@ editButton.addEventListener("click", () => {
     opening.service_name || "";
 document.getElementById("editOpeningCategory").value =
   opening.category || "";
-  if (!zone) return;
-  const local=localInput(opening.appointment_at,zone);
+  if (!local) return;
   document.getElementById("editOpeningDate").value=local;
   panel.dataset.zone=zone;
   panel.dataset.originalLocal=local;
@@ -1175,13 +1167,13 @@ if (opening.status === "available") {
   card.append(filledButton);
 }
 
-editButton.disabled = !profileReady;
+editButton.disabled = !profileReady || !local;
 card.append(editButton);
 
 card.append(deleteButton);
 
     container.append(card);
-  });
+  }
 }
 
 const previousLoadDashboard = loadDashboard;
@@ -1242,7 +1234,7 @@ const category = document.getElementById("editOpeningCategory").value;
       await checkProfile(business.id);
       const zone=(await readLocation(business.id)).timezone;
       if(zone!==panel.dataset.zone) throw new Error("Business time zone changed. Reopen the appointment before editing.");
-      appointmentDate = dateValue===panel.dataset.originalLocal ? new Date(panel.dataset.originalInstant) : localToInstant(dateValue,zone);
+      appointmentDate = dateValue===panel.dataset.originalLocal ? new Date(panel.dataset.originalInstant) : await localToInstant(dateValue,business.id);
       if(appointmentDate<=new Date()) throw new Error("Please enter a future date and time.");
     } catch(error) { message.textContent = error.message; return; }
     if(panel.dataset.openingStatus === "available") {
@@ -1258,6 +1250,8 @@ const category = document.getElementById("editOpeningCategory").value;
         description: description
       })
       .eq("id", openingId)
+      .eq("status", panel.dataset.openingStatus)
+      .eq("appointment_at", panel.dataset.originalInstant)
       .eq("business_id", business.id)
       .select("id");
 
