@@ -1,0 +1,281 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport"
+content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+
+<title>Squeeze Me In - Payment Security Test</title>
+
+<style>
+* {
+  box-sizing: border-box;
+}
+
+body {
+  font-family: Arial, sans-serif;
+  background: #f1fafa;
+  color: #173e40;
+  margin: 0;
+  padding: 24px;
+}
+
+main {
+  max-width: 500px;
+  margin: 30px auto;
+  padding: 24px;
+  background: white;
+  border-radius: 18px;
+  box-shadow: 0 4px 20px #00000012;
+}
+
+h1 {
+  color: #079e9e;
+}
+
+.notice {
+  background: #fff3bd;
+  padding: 15px;
+  border-radius: 10px;
+  line-height: 1.5;
+}
+
+button {
+  width: 100%;
+  padding: 16px;
+  margin-top: 20px;
+  border: none;
+  border-radius: 12px;
+  background: #079e9e;
+  color: white;
+  font-size: 17px;
+  font-weight: bold;
+}
+
+button:disabled {
+  opacity: 0.5;
+}
+
+#result {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding: 16px;
+  margin-top: 20px;
+  background: #f4f4f4;
+  border-radius: 10px;
+  line-height: 1.6;
+}
+
+.pass {
+  background: #e0f6e5 !important;
+  color: #17652e;
+}
+
+.fail {
+  background: #ffe8e8 !important;
+  color: #a32222;
+}
+</style>
+</head>
+
+<body>
+
+<main>
+
+<h1>Squeeze Me In</h1>
+
+<h2>Payment Security Test</h2>
+
+<div class="notice">
+Temporary development test for Address Test Salon.
+No payment will be collected.
+</div>
+
+<button id="testButton" disabled>
+Run security test
+</button>
+
+<div id="result">
+Checking your business login...
+</div>
+
+</main>
+
+<script type="module">
+
+import { createClient }
+from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm";
+
+const SUPABASE_URL =
+"https://zhgieqcdirxywwbyprlo.supabase.co";
+
+const SUPABASE_KEY =
+"sb_publishable_brnqWUHE-F7TUx-6OcLgzw_Mk-aFOFy";
+
+const TEST_BUSINESS_ID =
+"2f2679b4-af2d-4433-a4be-a59b99cc3474";
+
+const supabase = createClient(
+  SUPABASE_URL,
+  SUPABASE_KEY
+);
+
+const button =
+document.getElementById("testButton");
+
+const result =
+document.getElementById("result");
+
+function show(message, status = "") {
+  result.textContent = message;
+  result.className = status;
+}
+
+async function verifyBusiness() {
+
+  const {
+    data: userData,
+    error: userError
+  } = await supabase.auth.getUser();
+
+  if (userError || !userData.user) {
+    throw new Error(
+      "Please sign in as Address Test Salon first."
+    );
+  }
+
+  const { data: business, error } =
+    await supabase
+      .from("businesses")
+      .select("id,business_name")
+      .eq("id", TEST_BUSINESS_ID)
+      .eq("owner_id", userData.user.id)
+      .maybeSingle();
+
+  if (
+    error ||
+    !business ||
+    business.business_name !== "Address Test Salon"
+  ) {
+    throw new Error(
+      "Test blocked. Please use Address Test Salon."
+    );
+  }
+
+  return business;
+}
+
+async function initialize() {
+
+  try {
+
+    const business = await verifyBusiness();
+
+    show(
+      "Authenticated business: " +
+      business.business_name +
+      "\n\nReady to run payment security test."
+    );
+
+    button.disabled = false;
+
+  } catch (error) {
+
+    show(error.message, "fail");
+
+  }
+
+}
+
+button.addEventListener("click", async () => {
+
+  button.disabled = true;
+
+  show("Running security test...");
+
+  try {
+
+    await verifyBusiness();
+
+    const { data, error } =
+      await supabase.auth.getSession();
+
+    if (error || !data.session) {
+      throw new Error(
+        "Login expired. Please sign in again."
+      );
+    }
+
+    const response = await fetch(
+      SUPABASE_URL +
+      "/functions/v1/create-live-checkout-session",
+      {
+        method: "POST",
+
+        headers: {
+          "Content-Type": "application/json",
+          "apikey": SUPABASE_KEY,
+          "Authorization":
+            "Bearer " + data.session.access_token
+        },
+
+        body: JSON.stringify({
+          checkout_id:
+            "00000000-0000-0000-0000-000000000000"
+        })
+      }
+    );
+
+    const payload = await response.json();
+
+    if (
+      response.status === 503 &&
+      payload.code === "live_checkout_disabled"
+    ) {
+
+      show(
+        "PASS\n\n" +
+        "Business: Address Test Salon\n" +
+        "Authentication: Successful\n" +
+        "HTTP status: 503\n" +
+        "Production payment lock: Working\n" +
+        "Live payments: Disabled\n\n" +
+        "No payment session created.",
+        "pass"
+      );
+
+    } else {
+
+      show(
+        "Unexpected response\n\n" +
+        "HTTP status: " + response.status +
+        "\n\n" +
+        JSON.stringify(payload, null, 2),
+        "fail"
+      );
+
+    }
+
+  } catch (error) {
+
+    show(
+      "Test could not complete.\n\n" +
+      error.message,
+      "fail"
+    );
+
+  } finally {
+
+    button.disabled = false;
+
+  }
+
+});
+
+initialize();
+
+</script>
+
+</body>
+</html>
